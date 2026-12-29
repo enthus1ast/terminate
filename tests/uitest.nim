@@ -50,7 +50,9 @@ echo "screen before typing has a prompt: ", before.len > 0
 
 # 1) plain text input, no click first
 discard f.ui.handle(PlatformEvent(kind: ekTextInput, text: "zz-mark-one"))
-Application.processMessages()
+for i in 1 .. 20:   # the echo comes back through the PTY, so allow a round trip
+  Application.processMessages()
+  sleep(50)
 check("bare ekTextInput reaches the shell",
       "zz-mark-one" in pane.terminalText())
 
@@ -66,19 +68,71 @@ echo "focused after click: ", nameOf(f.ui.focusedControl)
 check("pane focused after click", f.ui.focusedControl == Control(pane))
 discard f.ui.handle(PlatformEvent(kind: ekTextInput, text: "zz-mark-two"))
 discard f.ui.handle(PlatformEvent(kind: ekKeyDown, key: keyEnter, shift: {}))
-for i in 1 .. 20:
+for i in 1 .. 40:
   Application.processMessages()
   sleep(50)
 check("click+typing reaches the shell", "zz-mark-two" in pane.terminalText())
 
-# keys via ekKeyDown (Enter, letters with Ctrl)
-discard f.ui.handle(PlatformEvent(kind: ekKeyDown, key: keyEnter, shift: {}))
-for i in 1 .. 20:
-  Application.processMessages()
-  sleep(50)
-check("Enter key reaches the shell (fresh prompt)",
-      pane.terminalText().contains("$") or pane.terminalText().contains(">") or
-      pane.terminalText().contains(":"))
+proc pump(n = 30) =
+  for i in 1 .. n:
+    Application.processMessages()
+    sleep(50)
+
+proc typeText(s: string) =
+  for ch in s:
+    discard f.ui.handle(PlatformEvent(kind: ekTextInput, text: $ch))
+    pump(1)
+
+proc press(k: Key, shift: ShiftState = {}) =
+  discard f.ui.handle(PlatformEvent(kind: ekKeyDown, key: k, shift: shift))
+  pump(1)
+
+# Enter really runs the command
+pump()
+typeText("echo zz-enter-99")
+press(keyEnter)
+pump()
+let screen1 = pane.terminalText()
+check("Enter runs the command (output on screen)",
+      screen1.count("zz-enter-99") >= 2)
+
+# Backspace erases instead of printing a square
+pump()
+typeText("abc")
+press(keyBackspace)
+press(keyBackspace)
+press(keyBackspace)
+typeText("z")
+press(keyEnter)
+pump()
+let screen2 = pane.terminalText()
+check("backspace erases (no 'abcz' on screen)", not screen2.contains("abcz"))
+check("backspace keeps the typed 'z' command", screen2.contains("zz-enter-99"))
+
+# Up-arrow recalls the last command (encoder path, not text events)
+pump()
+typeText("echo zz-history")
+press(keyEnter)
+pump(10)
+press(keyUp)
+press(keyEnter)
+pump()
+check("up-arrow recalls history (command runs twice)",
+      pane.terminalText().count("zz-history") >= 3)
+
+# Ctrl+C interrupts a running command (encoder emits 0x03)
+pump()
+typeText("sleep 30")
+press(keyEnter)
+pump(5)
+press(key('c'), {ssCtrl})
+pump(10)
+typeText("echo zz-interrupted")
+press(keyEnter)
+pump()
+let screen3 = pane.terminalText()
+check("Ctrl+C interrupts the shell", screen3.contains("zz-interrupted"))
+check("shell still alive after Ctrl+C", screen3.contains("sleep 30"))
 
 f.close()
 Application.shutdown()

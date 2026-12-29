@@ -23,6 +23,27 @@ import nimvcl/controls/statusbar
 import nimghostty
 {.pop.}
 
+# GhosttyKey values that collide with nimvcl's Key constants (keyHome, ...):
+# aliased so the SDL->ghostty mapping below stays unambiguous.
+const
+  gkBackspace = nimghostty.keyBackspace
+  gkTab = nimghostty.keyTab
+  gkEnter = nimghostty.keyEnter
+  gkEscape = nimghostty.keyEscape
+  gkSpace = nimghostty.keySpace
+  gkDelete = nimghostty.keyDelete
+  gkInsert = nimghostty.keyInsert
+  gkHome = nimghostty.keyHome
+  gkEnd = nimghostty.keyEnd
+  gkPageUp = nimghostty.keyPageUp
+  gkPageDown = nimghostty.keyPageDown
+  gkUp = nimghostty.keyArrowUp
+  gkDown = nimghostty.keyArrowDown
+  gkLeft = nimghostty.keyArrowLeft
+  gkRight = nimghostty.keyArrowRight
+  gkF1 = nimghostty.keyF1
+  gkF12 = nimghostty.keyF12
+
 when defined(posix):
   {.passL: "-lutil".} # forkpty
 
@@ -58,12 +79,14 @@ type
     ## text input is only delivered to the focused control.
     term: Terminal
     rs: RenderState
+    enc: KeyEncoder    # libghostty-vt key encoder (legacy/Kitty protocols)
     pal: array[256, GhosttyColorRgb]
     master: cint       # PTY master fd (-1: none)
     watch: FdWatch     # wakes the UI thread when the PTY has data
     blink: Timer       # cursor blink
     cursorOn: bool
     redraw: bool
+    swallowText: bool  # the last encoded key already carried its text
     mono: FontSpec
     cellW: float32
     cellH: float32
@@ -81,12 +104,63 @@ proc terminalText*(self: TermPane): string =
   ## The screen contents as plain text (tests and the future copy action).
   if self.term == nil: "" else: self.term.plainText()
 
-proc feed(self: TermPane, s: string) =
-  ## Write to the terminal and schedule a repaint.
-  if s.len == 0 or self.term == nil: return
-  self.term.write(s)
-  self.redraw = true
-  self.invalidate()
+proc sendToPty*(self: TermPane, s: string) =
+  ## Write raw bytes (encoded keystrokes) to the shell. The echo comes back
+  ## through the PTY watch and is drawn from there — never write keystrokes
+  ## into the terminal emulator itself.
+  if s.len == 0 or self.master < 0: return
+  discard writeFd(self.master,
+    cast[pointer](unsafeAddr s[0]), s.len.csize_t)
+
+# ------------------------------------------------- key mapping (SDL -> ghostty)
+
+proc mapGhosttyKey(k: Key): tuple[gk: GhosttyKey, unshifted: uint32] =
+  ## nimvcl key (the SDL3 keysym value) to the libghostty-vt key code plus
+  ## the unshifted codepoint the Kitty protocol needs. Letters and digits
+  ## are contiguous ranges in both enums; punctuation keysyms are ASCII.
+  let v = uint32(k)
+  const lo = uint32(key('a'))
+  # The C enum has no holes inside these ranges (the Nim copy does).
+  if v >= lo and v <= lo + 25:
+    return (cast[GhosttyKey](int(keyA) + int(v - lo)), v)
+  if v >= 0x30'u32 and v <= 0x39'u32:
+    return (cast[GhosttyKey](int(keyDigit0) + int(v - 0x30'u32)), v)
+  result = case v
+  of 0x20'u32: (gkSpace, 0x20'u32)
+  of 0x2d'u32: (keyMinus, 0x2d'u32)
+  of 0x3d'u32: (keyEqual, 0x3d'u32)
+  of 0x5b'u32: (keyBracketLeft, 0x5b'u32)
+  of 0x5d'u32: (keyBracketRight, 0x5d'u32)
+  of 0x5c'u32: (keyBackslash, 0x5c'u32)
+  of 0x3b'u32: (keySemicolon, 0x3b'u32)
+  of 0x27'u32: (keyQuote, 0x27'u32)
+  of 0x2c'u32: (keyComma, 0x2c'u32)
+  of 0x2e'u32: (keyPeriod, 0x2e'u32)
+  of 0x2f'u32: (keySlash, 0x2f'u32)
+  of 0x60'u32: (keyBackquote, 0x60'u32)
+  of 0x08'u32: (gkBackspace, 0'u32)
+  of 0x09'u32: (gkTab, 0'u32)
+  of 0x0d'u32: (gkEnter, 0'u32)
+  of 0x1b'u32: (gkEscape, 0'u32)
+  of 0x7f'u32: (gkDelete, 0'u32)
+  of 0x40000052'u32: (gkUp, 0'u32)    # SDL arrows
+  of 0x40000051'u32: (gkDown, 0'u32)
+  of 0x4000004f'u32: (gkRight, 0'u32)
+  of 0x40000050'u32: (gkLeft, 0'u32)
+  of 0x4000004a'u32: (gkHome, 0'u32)  # SDL home/end/pgup/pgdn/insert
+  of 0x4000004d'u32: (gkEnd, 0'u32)
+  of 0x4000004b'u32: (gkPageUp, 0'u32)
+  of 0x4000004e'u32: (gkPageDown, 0'u32)
+  of 0x40000049'u32: (gkInsert, 0'u32)
+  of 0x4000003a'u32 .. 0x40000045'u32: # SDL F1..F12 (contiguous in C)
+    (cast[GhosttyKey](int(gkF1) + int(v - 0x4000003a'u32)), 0'u32)
+  else: (keyUnidentified, 0'u32)
+
+proc modsOf(shift: ShiftState): uint16 =
+  if ssShift in shift: result = result or modsShift
+  if ssCtrl in shift: result = result or modsCtrl
+  if ssAlt in shift: result = result or modsAlt
+  if ssSuper in shift: result = result or modsSuper
 
 proc syncWindowSize(self: TermPane) =
   when defined(posix):
@@ -117,6 +191,7 @@ proc startShell*(self: TermPane) =
   ## Fork `$SHELL` in a PTY and wire its output into the terminal.
   self.term = newTerminal(DefaultCols, DefaultRows)
   self.rs = newRenderState()
+  self.enc = newKeyEncoder()
   self.cursorOn = true
   self.redraw = true
   self.mono = font(MonoFamily, 14)
@@ -242,34 +317,38 @@ proc newTermPane*(parent: Container = nil): TermPane =
 
   let self = result # the handlers run outside a method call
   self.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
-    let kc = key.uint32
-    var s = ""
-    case kc
-    of 0x0d'u32: s = "\r"          # Enter
-    of 0x08'u32: s = "\x7f"        # Backspace
-    of 0x09'u32: s = "\t"          # Tab
-    of 0x7f'u32: s = "\x1b[3~"     # Delete
-    of 0x1b'u32: s = "\x1b"        # Escape
-    of keyUp.uint32: s = "\x1b[A"
-    of keyDown.uint32: s = "\x1b[B"
-    of keyRight.uint32: s = "\x1b[C"
-    of keyLeft.uint32: s = "\x1b[D"
-    of keyHome.uint32: s = "\x1b[H"
-    of keyEnd.uint32: s = "\x1b[F"
-    of keyPageUp.uint32: s = "\x1b[5~"
-    of keyPageDown.uint32: s = "\x1b[6~"
-    else:
-      # Ctrl+letter -> control code (Ctrl+D: EOF for the shell, etc.)
-      if ssCtrl in shift and ssShift notin shift and
-          kc >= 97'u32 and kc <= 122'u32:
-        s = $chr(int(kc) - 96)
-    if s.len > 0:
-      self.feed(s)
+    # A key event always precedes its text event: any text swallowed by the
+    # previous combo is stale now.
+    self.swallowText = false
+    if self.term == nil: return
+    let (gk, unshifted) = mapGhosttyKey(key)
+    if gk == keyUnidentified: return   # modifiers and keys we do not send
+    let mods = modsOf(shift)
+    let printable = unshifted != 0
+    if printable and (mods and (modsCtrl or modsAlt or modsSuper)) == 0'u16:
+      # Plain printable key: the platform's text event types it (onKeyPress).
       key = Key(0)
+      return
+    # Ctrl/Alt/Super combos and special keys: let the encoder produce the
+    # sequence (legacy or Kitty protocol, per the terminal's modes).
+    var utf8 = ""
+    var consumed = 0'u16
+    if printable:
+      utf8 = $chr(int(unshifted))
+      if (mods and modsShift) != 0: consumed = modsShift
+    let bytes = self.enc.encode(self.term, gk, keyActionPress,
+      mods, consumed, unshifted, utf8)
+    self.sendToPty(bytes)
+    if utf8.len > 0: self.swallowText = true  # the combo already carries it
+    key = Key(0)
 
   self.onKeyPress = proc(sender: Control, text: var string) =
-    if text.len > 0:
-      self.feed(text)
+    if self.swallowText:
+      # The key event above already encoded this character into the PTY.
+      self.swallowText = false
+      text = ""
+    elif text.len > 0:
+      self.sendToPty(text)
       text = ""
 
 # ------------------------------------------------------------------ MainForm

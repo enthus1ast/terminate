@@ -75,3 +75,34 @@ suite "render state":
     rs.update(t)
     let pos = rs.cursorPos()
     check pos.x == 4 and pos.y == 0
+suite "key encoder":
+  test "special keys (legacy mode)":
+    let t = newTerminal(20, 3)
+    let ke = newKeyEncoder()
+    check ke.encode(t, keyEnter) == "\r"
+    check ke.encode(t, keyBackspace) == "\x7f"
+    check ke.encode(t, keyTab) == "\t"
+    check ke.encode(t, keyEscape) == "\x1b"
+    check ke.encode(t, keyDelete) == "\x1b[3~"
+    check ke.encode(t, keyArrowUp) == "\x1b[A"
+    check ke.encode(t, keyArrowRight) == "\x1b[C"
+    check ke.encode(t, keyHome) == "\x1b[H"
+    check ke.encode(t, keyF1) == "\x1bOP"
+
+  test "ctrl and alt combos":
+    let t = newTerminal(20, 3)
+    let ke = newKeyEncoder()
+    check ke.encode(t, keyC, mods = modsCtrl) == "\x03"
+    check ke.encode(t, keyD, mods = modsCtrl) == "\x04"
+    check ke.encode(t, keyA, mods = modsCtrl, unshifted = uint32('a')) ==
+      "\x01"
+    check ke.encode(t, keyA, mods = modsAlt, unshifted = uint32('a'),
+                    utf8 = "a") == "\x1ba"
+
+  test "bare printable keys encode to nothing":
+    # Plain characters go through the platform's text input, not the
+    # encoder: without modifiers and utf8 there is nothing to send.
+    let t = newTerminal(20, 3)
+    let ke = newKeyEncoder()
+    check ke.encode(t, keyA) == ""
+    check ke.encode(t, keyUnidentified) == ""

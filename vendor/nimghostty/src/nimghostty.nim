@@ -43,6 +43,13 @@ type
     cells: GhosttyRenderStateRowCells
   RenderState* = ref RenderStateObj
 
+  KeyEncoderObj = object
+    ## Encodes key events into the escape sequences the terminal expects
+    ## (legacy or Kitty keyboard protocol, following the terminal's modes).
+    h: GhosttyKeyEncoder
+    ev: GhosttyKeyEvent
+  KeyEncoder* = ref KeyEncoderObj
+
 var ptyCallbacks = initTable[pointer, PtyWriteFn]()
 
 proc `=destroy`*(t: var TerminalObj) =
@@ -50,6 +57,14 @@ proc `=destroy`*(t: var TerminalObj) =
     ptyCallbacks.del(t.h)
     ghostty_terminal_free(t.h)
     t.h = nil
+
+proc `=destroy`*(ke: var KeyEncoderObj) =
+  if ke.ev != nil:
+    ghostty_key_event_free(ke.ev)
+    ke.ev = nil
+  if ke.h != nil:
+    ghostty_key_encoder_free(ke.h)
+    ke.h = nil
 
 proc `=destroy`*(rs: var RenderStateObj) =
   if rs.cells != nil:
@@ -243,6 +258,68 @@ proc cursorVisible*(rs: RenderState): bool =
 proc palette*(rs: RenderState): array[256, GhosttyColorRgb] =
   ## The terminal's active 256-color palette (from the last `update`).
   discard ghostty_render_state_get(rs.h, renderDataColorPalette, addr result)
+
+# ------------------------------------------------------------ KeyEncoder
+
+proc newKeyEncoder*(): KeyEncoder =
+  ## Creates the reusable key encoder/event pair for `encode`.
+  new result
+  check ghostty_key_encoder_new(nil, addr result.h), "ghostty_key_encoder_new"
+  check ghostty_key_event_new(nil, addr result.ev), "ghostty_key_event_new"
+
+proc syncFromTerminal*(ke: KeyEncoder, t: Terminal) =
+  ## Syncs the encoder options (cursor key mode, Kitty protocol, ...) from
+  ## the terminal. Call before every `encode`; mode changes are the shell's
+  ## doing and can happen at any time.
+  check ghostty_key_encoder_set_from_terminal(ke.h, t.h),
+    "ghostty_key_encoder_set_from_terminal"
+
+proc encode*(ke: KeyEncoder, t: Terminal,
+             key: GhosttyKey,
+             action = keyActionPress,
+             mods = 0'u16,
+             consumedMods = 0'u16,
+             unshifted = 0'u32,
+             utf8 = ""): string =
+  ## Encodes one key event into the bytes to write to the PTY ("" when the
+  ## terminal wants nothing, e.g. a bare modifier press). The encoder
+  ## options are synced from `t` first.
+  if key == keyUnidentified: return ""
+  ke.syncFromTerminal(t)
+  check ghostty_key_event_set_key(ke.ev, key), "key_event_set_key"
+  check ghostty_key_event_set_action(ke.ev, action), "key_event_set_action"
+  check ghostty_key_event_set_mods(ke.ev, mods), "key_event_set_mods"
+  check ghostty_key_event_set_consumed_mods(ke.ev, consumedMods),
+    "key_event_set_consumed_mods"
+  check ghostty_key_event_set_unshifted_codepoint(ke.ev, unshifted),
+    "key_event_set_unshifted_codepoint"
+  var s: GhosttyString
+  if utf8.len > 0:
+    s.data = cast[ptr uint8](unsafeAddr utf8[0])
+    s.len = utf8.len.csize_t
+  check ghostty_key_event_set_utf8(ke.ev, s), "key_event_set_utf8"
+
+  # The encoder grows the buffer itself: ask for the size, then fill.
+  # Size query: real event, NULL buffer. Success with 0 written means the
+  # event produces no output; out_of_space reports the needed size.
+  var need: csize_t
+  let q = ghostty_key_encoder_encode(ke.h, ke.ev, nil, 0, addr need)
+  if q == ghosttyOutOfSpace:
+    if need == 0: return ""
+  elif q != ghosttySuccess:
+    raise newException(GhosttyError, "ghostty_key_encoder_encode(size): " &
+      $int(q))
+  else:
+    return ""
+  if need == 0: return ""
+  var stor = newSeq[uint8](need)
+  var written: csize_t
+  check ghostty_key_encoder_encode(ke.h, ke.ev,
+    cast[ptr uint8](addr stor[0]), need, addr written),
+    "ghostty_key_encoder_encode"
+  if written == 0: return ""
+  result = newString(int(written))
+  copyMem(addr result[0], addr stor[0], int(written))
 
 proc colors*(rs: RenderState): tuple[fg, bg, cursor: GhosttyColorRgb] =
   ## Default foreground, background and cursor colors.
