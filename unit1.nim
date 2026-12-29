@@ -518,8 +518,11 @@ proc newTermPane*(parent: Container = nil): TermPane =
   self.onMouseWheel = proc(sender: Control, shift: ShiftState,
                            dx, dy: float32, handled: var bool) =
     # Wheel towards the user (dy > 0) scrolls back into the history, three
-    # lines per notch.
+    # lines per notch; Ctrl+wheel zooms this terminal (terminator style).
     if self.term == nil or dy == 0: return
+    if ssCtrl in shift:
+      if dy > 0: self.zoomIn() else: self.zoomOut()
+      return
     self.scrollBy(int(-dy * 3.0))
 
 # ------------------------------------------------------------------ MainForm

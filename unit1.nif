@@ -3,6 +3,7 @@
   (width 960)
   (height 640)
   (caption "Terminate")
+  (icon "assets/terminate.jpeg")
   (position poScreenCenter)
   (keyPreview (true))
   (onCreate FormCreate)

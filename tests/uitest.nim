@@ -166,6 +166,31 @@ check("typing snaps back to the bottom", not focusedPane.scrolledBack)
 check("snapped view shows the typed text",
       focusedPane.terminalText().contains("echo x"))
 
+# ------------------------------------------------------- wheel: scroll & zoom
+
+let wheel = focusedPane
+let wr = f.rectInAncestor(wheel)
+let wcx = wr.x + wr.w / 2
+let wcy = wr.y + wr.h / 2
+typeText("seq 1 200")
+press(Key(13'u32))
+pump(60)
+discard f.ui.handle(PlatformEvent(kind: ekMouseWheel, x: wcx, y: wcy,
+                                  dy: 1, shift: {}))
+pump(10)
+check("wheel up scrolls into the scrollback", wheel.scrolledBack)
+typeText("echo w")
+pump(40)
+let fs0 = wheel.fontSize
+discard f.ui.handle(PlatformEvent(kind: ekMouseWheel, x: wcx, y: wcy,
+                                  dy: 1, shift: {ssCtrl}))
+pump(10)
+check("Ctrl+wheel up zooms in", wheel.fontSize == fs0 + 1)
+discard f.ui.handle(PlatformEvent(kind: ekMouseWheel, x: wcx, y: wcy,
+                                  dy: -1, shift: {ssCtrl}))
+pump(10)
+check("Ctrl+wheel down zooms back out", wheel.fontSize == fs0)
+
 # ------------------------------------------- closing the last terminal quits
 
 var guard = 0

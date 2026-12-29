@@ -2,7 +2,7 @@
   snaps back to the bottom on typing) -- still TODO: visible scrollbar
   (configurable, in settings)
 - TODO fix bad performance (and huge cpu usage) on resize. Also flickering on resize
-- TODO set assets/terminate.jpeg as the apps icon (might create a new cropped version of the icon)
+- DONE set assets/terminate.jpeg as the apps icon (via the form file: (icon "assets/terminate.jpeg"))
 - DONE Only the active terminal's caret blinks; others draw a solid rectangle
 - TODO select text (shift select) 
     ctrl + shift + c  == COPY selection
@@ -19,4 +19,4 @@
 - TODO create "omni bar" with all commands commands "ctrl + shift + p"
 - TODO make a "minimap" scroll bar
 - TODO ctrl up down left right should directly activate the given terminal, currently it just activate the tab
-- TODO ctrl + scroll should zoom
+- DONE ctrl + scroll should zoom (per terminal, like Ctrl+= / Ctrl+-)
