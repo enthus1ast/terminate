@@ -6,11 +6,14 @@
   (position poScreenCenter)
   (keyPreview (true))
   (onCreate FormCreate)
+  (onShow FormShow)
   (onKeyDown FormKeyDown)
-  (onKeyPress FormKeyPress)
   (object :StatusBar1 StatusBar
     (align alBottom)
     (simplePanel (true)))
-  (object :TermPaint PaintBox
+  (object :Dock1 DockSite
     (align alClient)
-    (onPaint PaintTerm)))
+    (object :Shell1 DockPanel
+      (caption "shell 1"))
+    (object :Shell2 DockPanel
+      (caption "shell 2"))))
