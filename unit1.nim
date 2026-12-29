@@ -64,8 +64,11 @@ when defined(posix):
   proc closeFd(fd: cint): cint {.importc: "close", header: "<unistd.h>".}
   proc execv(path: cstring, argv: ptr cstring): cint {.
     importc, header: "<unistd.h>".}
+  proc killPid(pid: cint, sig: cint): cint {.importc: "kill",
+      header: "<signal.h>".}
 
   let TIOCSWINSZ {.importc, header: "<sys/ioctl.h>".}: culong
+  const SIGWINCH {.importc: "SIGWINCH", header: "<signal.h>".}: cint = 28
 
 const
   DefaultCols = 80
@@ -97,6 +100,9 @@ type
     cellH: float32
     cols: int
     rows: int
+    winCols: int        # size last reported to the PTY (SIGWINCH bookkeeping)
+    winRows: int
+    childPid: cint      # child behind the PTY, for SIGWINCH on resize
     exited: bool
 
 method canFocus*(p: TermPane): bool = p.isVisible and p.isEnabled
@@ -202,7 +208,16 @@ proc syncWindowSize(self: TermPane) =
   when defined(posix):
     if self.master >= 0:
       var ws = Winsize(row: self.rows.uint16, col: self.cols.uint16)
-      discard ioctlWinSize(self.master, TIOCSWINSZ, addr ws)
+      if self.winRows != self.rows or self.winCols != self.cols:
+        self.winRows = self.rows
+        self.winCols = self.cols
+        discard ioctlWinSize(self.master, TIOCSWINSZ, addr ws)
+        # ncurses apps (nvtop, htop) only re-query the grid on SIGWINCH,
+        # so nudge the child the same way terminator/gnome-terminal do
+        # (also after a zoom step, which changes cols/rows without a window
+        # resize).
+        if self.childPid > 0:
+          discard killPid(self.childPid.cint, SIGWINCH)
 
 proc shutdown*(self: TermPane) =
   ## Stop the PTY and the timers; safe to call more than once.
@@ -250,6 +265,7 @@ proc startShell*(self: TermPane) =
       discard execv(shell.cstring, addr argv[0])
       quit(127)
     self.master = master
+    self.childPid = pid
 
     let self2 = self # the PTY callbacks run outside a method call
     self.term.onWritePty(proc(data: openArray[byte]) =
@@ -282,11 +298,21 @@ method paint(self: TermPane, c: Canvas) =
   # Cell metrics from the font (remeasured after a zoom change).
   if self.cellW <= 0 or self.cellH <= 0:
     self.cellH = c.fontMetrics(self.mono).lineHeight
-    # Measure the cell width from a long sample: measureText of a single
+    # Measure the cell width from a LONG sample: measureText of a single
     # character under-reports the advance (8.0 instead of the real ~8.4),
-    # so runs drawn with the font's own advance drifted right and overlapped
-    # the runs positioned by cell index, and the caret ended up a cell off.
-    const sample = "0123456789abcdefghijklmnopqrstuvwxyz"
+    # and measureText rounds the total to whole pixels, so a short sample
+    # leaves up to ±0.015px of error per cell — a few px of drift by column
+    # 200, which showed up as nvtop's right frame border landing off-grid
+    # at some zoom sizes. Over 256 characters the rounding error is
+    # ±0.002px/cell, i.e. sub-pixel across a whole line.
+    const sample = "0123456789abcdefghijklmnopqrstuvwxyz" &
+                   "0123456789abcdefghijklmnopqrstuvwxyz" &
+                   "0123456789abcdefghijklmnopqrstuvwxyz" &
+                   "0123456789abcdefghijklmnopqrstuvwxyz" &
+                   "0123456789abcdefghijklmnopqrstuvwxyz" &
+                   "0123456789abcdefghijklmnopqrstuvwxyz" &
+                   "0123456789abcdefghijklmnopqrstuvwxyz" &
+                   "0123456789abcdefghij"
     self.cellW = c.measureText(sample, self.mono).w / sample.len.float32
   if self.cellW <= 0 or self.cellH <= 0: return
 
