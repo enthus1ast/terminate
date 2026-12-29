@@ -346,10 +346,22 @@ method paint(self: TermPane, c: Canvas) =
     of styleColorNone:
       rgb(fallback.r.int, fallback.g.int, fallback.b.int)
 
+  proc sameColor(a, b: GhosttyStyleColor): bool =
+    # The full value, not just the tag: htop's tab bar is "[Main]" with the
+    # brackets in the background colour and the label in another one. Keying
+    # runs on the tag alone merged them and painted the whole run with the
+    # first cell's foreground, so the label came out background-on-background
+    # (invisible).
+    a.tag == b.tag and
+    (if GhosttyStyleColorTag(a.tag) == styleColorPalette:
+       a.value.palette == b.value.palette
+     elif GhosttyStyleColorTag(a.tag) == styleColorRgb: a.value.rgb.r == b.value.rgb.r and
+       a.value.rgb.g == b.value.rgb.g and a.value.rgb.b == b.value.rgb.b
+     else: true)
+
   proc sameStyle(a, b: GhosttyStyle): bool =
-    a.flags == b.flags and
-    a.fgColor.tag == b.fgColor.tag and
-    a.bgColor.tag == b.bgColor.tag
+    a.flags == b.flags and sameColor(a.fgColor, b.fgColor) and
+    sameColor(a.bgColor, b.bgColor)
 
   # Draw every row, grouping cells into runs of equal style.
   for (y, cells) in self.rs.rows:
