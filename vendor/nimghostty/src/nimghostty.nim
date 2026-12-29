@@ -93,6 +93,8 @@ proc cWritePty(terminal: GhosttyTerminal, userdata: pointer,
 
 # ---------------------------------------------------------------- Terminal
 
+const ScrollbackMaxLines* = 10_000 ## default scrollback history limit
+
 proc newTerminal*(cols = 80, rows = 24): Terminal =
   ## Creates a terminal of `cols` x `rows` cells.
   var h: GhosttyTerminal
@@ -114,6 +116,12 @@ proc newTerminal*(cols = 80, rows = 24): Terminal =
     addr fg), "ghostty_terminal_set(COLOR_FOREGROUND)"
   check ghostty_terminal_set(h, terminalOptColorBackground,
     addr bg), "ghostty_terminal_set(COLOR_BACKGROUND)"
+  # Scrollback history: the library default is a single ~10 KB page; ask
+  # for a generous line limit instead (the lib prunes in whole pages, so
+  # the real limit is a little above this).
+  var maxLines = ScrollbackMaxLines.csize_t
+  check ghostty_terminal_set(h, terminalOptScrollbackMaxLines,
+    addr maxLines), "ghostty_terminal_set(SCROLLBACK_MAX_LINES)"
   new result
   result.h = h
 
@@ -140,6 +148,31 @@ proc resize*(t: Terminal, cols, rows: int,
   ## protocols and size reports; 0 keeps the previous value.
   check ghostty_terminal_resize(t.h, cols.uint16, rows.uint16,
     cellWidthPx.uint32, cellHeightPx.uint32), "ghostty_terminal_resize"
+
+proc scrollViewport*(t: Terminal, tag: GhosttyTerminalScrollViewportTag,
+                     delta: int64 = 0, row = 0) =
+  ## Moves the viewport through the scrollback. `delta` is rows (up is
+  ## negative) for `scrollViewportDelta`; `row` is an absolute row from the
+  ## top of the scrollback for `scrollViewportRow`.
+  var b = GhosttyTerminalScrollViewport(tag: cint(tag))
+  case tag
+  of scrollViewportDelta: b.value.delta = delta
+  of scrollViewportRow: b.value.row = row.csize_t
+  else: discard
+  check ghostty_terminal_scroll_viewport(t.h, b),
+    "ghostty_terminal_scroll_viewport"
+
+proc scrollbar*(t: Terminal): tuple[total, offset, len: int] =
+  ## Geometry of the scrollable area, in rows.
+  var sb: GhosttyTerminalScrollbar
+  check ghostty_terminal_get(t.h, terminalDataScrollbar,
+    addr sb), "ghostty_terminal_get(SCROLLBAR)"
+  (total: int(sb.total), offset: int(sb.offset), len: int(sb.len))
+
+proc atBottom*(t: Terminal): bool =
+  ## True when the viewport shows the active area (end of history).
+  let sb = t.scrollbar
+  sb.offset + sb.len >= sb.total
 
 proc onWritePty*(t: Terminal, cb: PtyWriteFn) =
   ## Installs (or, with `nil`, removes) the callback that receives data

@@ -380,6 +380,45 @@ proc ghostty_render_state_get*(renderState: GhosttyRenderState,
                                data: GhosttyRenderStateData,
                                outVal: pointer): GhosttyResult {.importc.}
 
+# ---------------------------------------------------------------- viewport
+
+const
+  terminalOptScrollbackMaxBytes* = 28 ## GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES
+  terminalOptScrollbackMaxLines* = 29 ## GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES
+  terminalDataScrollbar* = 9 ## GHOSTTY_TERMINAL_DATA_SCROLLBAR
+
+type
+  GhosttyTerminalScrollbar* {.bycopy.} = object
+    total*: culonglong
+    offset*: culonglong
+    len*: culonglong
+
+  GhosttyTerminalScrollViewportTag* {.size: sizeof(cint).} = enum
+    scrollViewportTop = 0
+    scrollViewportBottom = 1
+    scrollViewportDelta = 2
+    scrollViewportRow = 3
+
+  GhosttyTerminalScrollViewportValue* {.union.} = object
+    delta*: int64
+    row*: csize_t
+    # The C union also declares `uint64 _padding[2]`, which makes it 16
+    # bytes wide; mirror that so the enclosing struct matches the ABI
+    # (a too-small struct is passed with a truncated tail and the library
+    # reads garbage).
+    padding2*: array[2, culonglong]
+
+  GhosttyTerminalScrollViewport* {.bycopy.} = object
+    tag*: cint
+    value*: GhosttyTerminalScrollViewportValue
+
+proc ghostty_terminal_scroll_viewport*(terminal: GhosttyTerminal,
+                                       behavior: GhosttyTerminalScrollViewport): GhosttyResult {.importc.}
+
+proc ghostty_terminal_get*(terminal: GhosttyTerminal,
+                           data: cint,
+                           outVal: pointer): GhosttyResult {.importc.}
+
 proc ghostty_render_state_row_iterator_new*(allocator: pointer,
                                             outVal: ptr GhosttyRenderStateRowIterator): GhosttyResult {.importc.}
 

@@ -149,6 +149,35 @@ check("split makes a new group beside (not a tab)",
 check("original pane survives the split",
       pane.terminalText().contains("zz-interrupted"))
 
+# ------------------------------------------------------------ scrollback
+
+let focusedPane = paneOf(f.Dock1.activePanel)
+check("split panel is focused", focusedPane != nil)
+typeText("seq 1 200")
+press(Key(13'u32))
+pump(60)
+check("history visible at the bottom", focusedPane.terminalText().contains("200"))
+press(Key(0x4000004b'u32), {ssShift}) # Shift+PageUp
+pump(20)
+check("Shift+PageUp scrolls into the scrollback", focusedPane.scrolledBack)
+typeText("echo x")
+pump(40)
+check("typing snaps back to the bottom", not focusedPane.scrolledBack)
+check("snapped view shows the typed text",
+      focusedPane.terminalText().contains("echo x"))
+
+# ------------------------------------------- closing the last terminal quits
+
+var guard = 0
+while f.Dock1.panels.len > 1 and guard < 4:
+  press(Key(119'u32), {ssCtrl}) # Ctrl+W
+  pump(40)
+  inc guard
+check("Ctrl+W closed panes down to one", f.Dock1.panels.len == 1)
+press(Key(119'u32), {ssCtrl})
+pump(40)
+check("closing the last terminal ends the app", Application.terminated())
+
 f.close()
 Application.shutdown()
 if failures > 0:

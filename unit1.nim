@@ -90,6 +90,7 @@ type
     watch: FdWatch     # wakes the UI thread when the PTY has data
     blink: Timer       # cursor blink
     cursorOn: bool
+    activeCaret: bool  # the focused pane's caret blinks; others stay solid
     redraw: bool
     swallowText: bool  # the last encoded key already carried its text
     monoFamily: string  # terminal font family picked once at startup
@@ -122,6 +123,24 @@ proc sendToPty*(self: TermPane, s: string) =
   if s.len == 0 or self.master < 0: return
   discard writeFd(self.master,
     cast[pointer](unsafeAddr s[0]), s.len.csize_t)
+  # Typing while scrolled back jumps to the live bottom (gnome-terminal
+  # behaviour; you always see what you type).
+  if not self.term.atBottom():
+    self.term.scrollViewport(scrollViewportBottom)
+    self.redraw = true
+    self.invalidate()
+
+proc scrolledBack*(self: TermPane): bool =
+  ## True while the viewport is scrolled up into the scrollback.
+  self.term != nil and not self.term.atBottom()
+
+proc scrollBy*(self: TermPane, rows: int) =
+  ## Scroll the scrollback viewport by `rows` (negative = back into the
+  ## history). The library clamps at the ends.
+  if self.term == nil: return
+  self.term.scrollViewport(scrollViewportDelta, rows.int64)
+  self.redraw = true
+  self.invalidate()
 
 # ------------------------------------------------- key mapping (SDL -> ghostty)
 
@@ -401,7 +420,10 @@ method paint(self: TermPane, c: Canvas) =
 
   # Cursor: a block (or bar/underline/hollow) drawn as an inverted cell in
   # the foreground colour, unless the terminal set an explicit cursor colour.
-  if self.rs.cursorVisible() and self.cursorOn and self.master >= 0:
+  # Only the focused pane's caret blinks; unfocused panes draw a solid
+  # block so a background terminal is still findable.
+  if self.rs.cursorVisible() and (self.activeCaret and self.cursorOn or
+      not self.activeCaret) and self.master >= 0:
     let (cx, cy) = self.rs.cursorPos()
     if cx.int < self.cols and cy.int < self.rows:
       let x = cx.float32 * self.cellW
@@ -456,6 +478,13 @@ proc newTermPane*(parent: Container = nil): TermPane =
     # previous combo is stale now.
     self.swallowText = false
     if self.term == nil: return
+    # Scrollback: Shift+PageUp/PageDown scroll the viewport instead of
+    # reaching the shell (terminator behaviour).
+    let kv = uint32(key)
+    if shift == {ssShift} and (kv == 0x4000004b'u32 or kv == 0x4000004e'u32):
+      self.scrollBy(if kv == 0x4000004b'u32: -self.rows else: self.rows)
+      key = Key(0)
+      return
     let (gk, unshifted) = mapGhosttyKey(key)
     if gk == keyUnidentified: return   # modifiers and keys we do not send
     let mods = modsOf(shift)
@@ -485,6 +514,13 @@ proc newTermPane*(parent: Container = nil): TermPane =
     elif text.len > 0:
       self.sendToPty(text)
       text = ""
+
+  self.onMouseWheel = proc(sender: Control, shift: ShiftState,
+                           dx, dy: float32, handled: var bool) =
+    # Wheel towards the user (dy > 0) scrolls back into the history, three
+    # lines per notch.
+    if self.term == nil or dy == 0: return
+    self.scrollBy(int(-dy * 3.0))
 
 # ------------------------------------------------------------------ MainForm
 
@@ -531,13 +567,40 @@ proc focusNeighbor(self: MainForm, dirX, dirY: int) =
       best = p
   if best != nil: best.activate(focus = true)
 
+proc refreshCaret(self: MainForm) =
+  ## The focused pane's caret blinks; every other pane's stays solid.
+  let act = self.Dock1.activePanel
+  for p in self.panels:
+    if p.content of TermPane:
+      TermPane(p.content).activeCaret = (p == act)
+
+proc maybeQuitLast(self: MainForm) =
+  ## When the last terminal closes, the app closes with it.
+  if self.panels.len == 0: Application.terminate()
+
 proc closePanel(self: MainForm, panel: DockPanel) =
   if panel == nil: return
   if panel.content of TermPane: TermPane(panel.content).shutdown()
   self.panels.keepItIf(it != panel)
+  # close() asks the site's onClose (a veto point) and detaches; removePanel
+  # then frees it for good, so a closed terminal never lingers hidden.
   discard panel.close()
+  self.Dock1.removePanel(panel)
+  # The dock does not pick a successor when the active panel goes away
+  # (terminator focuses a neighbour); activate a remaining panel ourselves.
+  if self.panels.len > 0 and self.Dock1.activePanel == nil:
+    for p in self.panels:
+      if p.group != nil:
+        p.activate(focus = true)
+        break
+  self.refreshCaret()
+  self.maybeQuitLast()
 
 proc FormCreate(self: MainForm, sender: Control) =
+  # App shortcuts (Ctrl+W, Ctrl+T, Ctrl+=, Alt+arrows, ...) must run before
+  # the focused terminal swallows every key into the PTY, so let the form
+  # preview key events first.
+  self.keyPreview = true
   # The panel the form file declares; give it a shell.
   let pane = newTermPane()
   self.Shell1.content = pane
@@ -547,12 +610,15 @@ proc FormCreate(self: MainForm, sender: Control) =
 
   self.Dock1.onActivate = proc(site: DockSite, panel: DockPanel) =
     self.StatusBar1.simpleText = panel.caption
+    self.refreshCaret()
 
   self.Dock1.onClose = proc(site: DockSite, panel: DockPanel,
                             allow: var bool) =
     # Kill the shell when its terminal panel closes.
     if panel.content of TermPane: TermPane(panel.content).shutdown()
     self.panels.keepItIf(it != panel)
+    self.refreshCaret()
+    self.maybeQuitLast()
 
 proc FormShow(self: MainForm, sender: Control) =
   # Text input goes only to the focused control, and a hidden DockPanel

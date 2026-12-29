@@ -9,3 +9,6 @@ vendor/nimghostty/tests/test1
 # External checkouts with their own git history — not vendored into this repo
 vendor/ghostty/
 vendor/ghostling/
+# App binary and stray screenshots
+/terminate
+/*.png
