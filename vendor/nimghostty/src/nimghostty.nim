@@ -189,7 +189,9 @@ proc graphemes(cells: GhosttyRenderStateRowCells): string =
   result = cellText(addr buf)
 
 iterator rows*(rs: RenderState): tuple[y: uint16, cells: seq[Cell]] =
-  ## All rows of the last `update`, in order.
+  ## All rows of the last `update`, in order. Safe to call repeatedly: the
+  ## iterator is rewound to the captured rows at the start of each pass.
+  check ghostty_render_state_get(rs.h, renderDataRowIterator, addr rs.iter)
   var y = 0'u16
   while ghostty_render_state_row_iterator_next(rs.iter):
     var cells: pointer
@@ -205,7 +207,9 @@ iterator rows*(rs: RenderState): tuple[y: uint16, cells: seq[Cell]] =
     inc y
 
 iterator dirtyRows*(rs: RenderState): tuple[y: uint16, cells: seq[Cell]] =
-  ## Only the rows that changed since the last `clean`.
+  ## Only the rows that changed since the last `clean`. Safe to call
+  ## repeatedly: the iterator is rewound at the start of each pass.
+  check ghostty_render_state_get(rs.h, renderDataRowIterator, addr rs.iter)
   var y = 0'u16
   while ghostty_render_state_row_iterator_next_dirty(rs.iter, addr y):
     check ghostty_render_state_row_get(rs.iter, renderRowDataCells,
