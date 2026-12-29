@@ -172,8 +172,12 @@ proc termMonoFamily(): string =
   ## keep the regular advance width. The bundled "mono" falls back to
   ## synthesised bold, whose wider glyphs overlap the following run.
   let fams = systemFontFamilies()
-  for cand in ["Liberation Mono", "DejaVu Sans Mono", "Noto Sans Mono",
-               "FreeMono", "Consolas", "Menlo"]:
+  # Adwaita Mono first: besides real bold it covers the box drawing, block
+  # elements (█▔) and braille (U+2800.., what ncurses ACS emits — nvtop's
+  # graph axes are rows of ⣀) that the bundled mono lacks; those missing
+  # glyphs rendered as tofu boxes (bugs/brokenRendering.png).
+  for cand in ["Adwaita Mono", "DejaVu Sans Mono", "Liberation Mono",
+               "Noto Sans Mono", "FreeMono", "Consolas", "Menlo"]:
     for f in fams:
       if cmpIgnoreCase(f, cand) == 0: return cand
   return MonoFamily
