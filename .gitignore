@@ -1,0 +1,11 @@
+# Build artifacts
+build/
+nimcache/
+*.exe
+
+# Compiled test binaries (kept out of the wrapper package)
+vendor/nimghostty/tests/test1
+
+# External checkouts with their own git history — not vendored into this repo
+vendor/ghostty/
+vendor/ghostling/
