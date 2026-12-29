@@ -10,6 +10,8 @@
 ##   Ctrl+W            close the active terminal
 ##   Ctrl+Shift+E      split the active terminal vertically (side by side)
 ##   Ctrl+Shift+O      split the active terminal horizontally (top/bottom)
+##   Ctrl+= / Ctrl+-   zoom the active terminal in/out (per terminal)
+##   Ctrl+0            reset that terminal's font size
 ##   Ctrl+Tab          next tab, Ctrl+F4 close the active panel (docking)
 {.push warning[UnusedImport]: off.}
 import std/[os, sequtils, strutils]
@@ -87,7 +89,10 @@ type
     cursorOn: bool
     redraw: bool
     swallowText: bool  # the last encoded key already carried its text
+    monoFamily: string  # terminal font family picked once at startup
     mono: FontSpec
+    monoBold: FontSpec  # same family/size with fsBold (synthesised if absent)
+    fontSize*: int      # per-terminal zoom level (Ctrl+= / Ctrl+-)
     cellW: float32
     cellH: float32
     cols: int
@@ -162,6 +167,33 @@ proc modsOf(shift: ShiftState): uint16 =
   if ssAlt in shift: result = result or modsAlt
   if ssSuper in shift: result = result or modsSuper
 
+proc termMonoFamily(): string =
+  ## A monospace family that has a real bold face installed, so bold runs
+  ## keep the regular advance width. The bundled "mono" falls back to
+  ## synthesised bold, whose wider glyphs overlap the following run.
+  let fams = systemFontFamilies()
+  for cand in ["Liberation Mono", "DejaVu Sans Mono", "Noto Sans Mono",
+               "FreeMono", "Consolas", "Menlo"]:
+    for f in fams:
+      if cmpIgnoreCase(f, cand) == 0: return cand
+  return MonoFamily
+
+proc setFontSize*(self: TermPane, size: int) =
+  ## Per-terminal zoom: every pane keeps its own font size.
+  let s = max(6, min(48, size))
+  if s == self.fontSize: return
+  self.fontSize = s
+  self.mono = font(self.monoFamily, s.float32)
+  self.monoBold = self.mono.bold()
+  self.cellW = 0 # metrics change -> remeasure, resize the grid, redraw
+  self.cellH = 0
+  self.redraw = true
+  self.invalidate()
+
+proc zoomIn*(self: TermPane) = self.setFontSize(self.fontSize + 1)
+proc zoomOut*(self: TermPane) = self.setFontSize(self.fontSize - 1)
+proc zoomReset*(self: TermPane) = self.setFontSize(14)
+
 proc syncWindowSize(self: TermPane) =
   when defined(posix):
     if self.master >= 0:
@@ -194,7 +226,12 @@ proc startShell*(self: TermPane) =
   self.enc = newKeyEncoder()
   self.cursorOn = true
   self.redraw = true
-  self.mono = font(MonoFamily, 14)
+  self.fontSize = 14
+  self.monoFamily = termMonoFamily()
+  self.mono = font(self.monoFamily, self.fontSize.float32)
+  self.monoBold = self.mono.bold()
+  self.cellW = 0 # metrics are measured on the first paint
+  self.cellH = 0
   when defined(posix):
     putEnv("TERM", "xterm-256color")
     var ws = Winsize(row: DefaultRows.uint16, col: DefaultCols.uint16)
@@ -238,10 +275,15 @@ proc startShell*(self: TermPane) =
 
 method paint(self: TermPane, c: Canvas) =
   if self.term == nil: return
-  # Cell metrics from the font.
-  let fm = c.fontMetrics(self.mono)
-  self.cellH = fm.lineHeight
-  self.cellW = c.measureText("M", self.mono).w
+  # Cell metrics from the font (remeasured after a zoom change).
+  if self.cellW <= 0 or self.cellH <= 0:
+    self.cellH = c.fontMetrics(self.mono).lineHeight
+    # Measure the cell width from a long sample: measureText of a single
+    # character under-reports the advance (8.0 instead of the real ~8.4),
+    # so runs drawn with the font's own advance drifted right and overlapped
+    # the runs positioned by cell index, and the caret ended up a cell off.
+    const sample = "0123456789abcdefghijklmnopqrstuvwxyz"
+    self.cellW = c.measureText(sample, self.mono).w / sample.len.float32
   if self.cellW <= 0 or self.cellH <= 0: return
 
   let cols = max(1, int(self.width / self.cellW))
@@ -298,8 +340,14 @@ method paint(self: TermPane, c: Canvas) =
       var run = ""
       for k in i ..< j: run.add cells[k].text
       if run.len > 0:
-        c.textRect(run, self.mono,
-                   rectF(x, top, w + 4, self.cellH), fg,
+        # GHOSTTY_STYLE_FLAG_BOLD (bit 0): draw the run with a bold face.
+        let f = if (st.flags and 1'u16) != 0: self.monoBold else: self.mono
+        # The rect must NOT be just w+4: synthesised bold glyphs render wider
+        # than their advance and textRect clips at the rect, which used to cut
+        # the tail off bold runs ("127.0.0.1" losing its "1"). The pane clips
+        # at its own bounds anyway, so hand the run the rest of the pane.
+        c.textRect(run, f,
+                   rectF(x, top, self.width - x, self.cellH), fg,
                    taLeft, vaCenter, wrap = false, ellipsis = false)
       i = j
 
@@ -329,13 +377,16 @@ method paint(self: TermPane, c: Canvas) =
         # Redraw the cell's character in the background colour (the usual
         # inverted look); a bare cell keeps the prompt readable.
         var ch = ""
+        var chBold = false
         for (ry, cells) in self.rs.rows:
           if ry != cy.uint16: continue
-          if cx < cells.len: ch = cells[cx].text
+          if cx < cells.len:
+            ch = cells[cx].text
+            chBold = (cells[cx].style.flags and 1'u16) != 0
           break
         if ch.len > 0:
-          c.textRect(ch, self.mono,
-                     rectF(x, y, self.cellW + 4, self.cellH),
+          c.textRect(ch, (if chBold: self.monoBold else: self.mono),
+                     rectF(x, y, self.width - x, self.cellH),
                      rgb(def.bg.r.int, def.bg.g.int, def.bg.b.int),
                      taLeft, vaCenter, wrap = false, ellipsis = false)
 
@@ -432,20 +483,11 @@ proc focusNeighbor(self: MainForm, dirX, dirY: int) =
       best = p
   if best != nil: best.activate(focus = true)
 
-proc hideTabStrips(self: MainForm) =
-  # This app is split-only: a group with a single terminal needs no tab
-  # strip, so every group hides it until a second panel joins.
-  for g in self.Dock1.groups:
-    if not g.stripAutoHide:
-      g.stripAutoHide = true
-      g.invalidate()
-
 proc closePanel(self: MainForm, panel: DockPanel) =
   if panel == nil: return
   if panel.content of TermPane: TermPane(panel.content).shutdown()
   self.panels.keepItIf(it != panel)
   discard panel.close()
-  self.hideTabStrips()
 
 proc FormCreate(self: MainForm, sender: Control) =
   # The panel the form file declares; give it a shell.
@@ -454,7 +496,6 @@ proc FormCreate(self: MainForm, sender: Control) =
   pane.startShell()
   self.panels.add self.Shell1
   inc self.shellNo
-  self.hideTabStrips()
 
   self.Dock1.onActivate = proc(site: DockSite, panel: DockPanel) =
     self.StatusBar1.simpleText = panel.caption
@@ -498,7 +539,6 @@ proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
         let panel = self.panels[^1]
         self.Dock1.dock(panel, target, dsRight, 0.5)
         panel.activate(focus = true)
-        self.hideTabStrips()
         key = Key(0)
         return
     of 111'u32: # o — split horizontally (top/bottom)
@@ -508,9 +548,23 @@ proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
         let panel = self.panels[^1]
         self.Dock1.dock(panel, target, dsBottom, 0.5)
         panel.activate(focus = true)
-        self.hideTabStrips()
         key = Key(0)
         return
+    of 61'u32, 43'u32, 0x40000057'u32: # = / + (shifted) and keypad +: zoom in
+      let p = self.activePane()
+      if p != nil: p.zoomIn()
+      key = Key(0)
+      return
+    of 45'u32, 0x40000056'u32: # - and keypad -: zoom out
+      let p = self.activePane()
+      if p != nil: p.zoomOut()
+      key = Key(0)
+      return
+    of 48'u32: # 0: reset the zoom of this terminal
+      let p = self.activePane()
+      if p != nil: p.zoomReset()
+      key = Key(0)
+      return
     else: discard
   elif ssAlt in shift:
     # Terminator-style Alt+arrow: move between terminals.
@@ -531,7 +585,6 @@ proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
         panel.activate(focus = true)
       else:
         discard self.newShellPane(self.Dock1)
-      self.hideTabStrips()
       key = Key(0)
       return
     of 119'u32: # w — close the active terminal
@@ -540,5 +593,20 @@ proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
         self.closePanel(g)
         key = Key(0)
         return
+    of 61'u32, 43'u32, 0x40000057'u32: # = / + and keypad +: zoom in
+      let p = self.activePane()
+      if p != nil: p.zoomIn()
+      key = Key(0)
+      return
+    of 45'u32, 0x40000056'u32: # - and keypad -: zoom out
+      let p = self.activePane()
+      if p != nil: p.zoomOut()
+      key = Key(0)
+      return
+    of 48'u32: # 0: reset the zoom of this terminal
+      let p = self.activePane()
+      if p != nil: p.zoomReset()
+      key = Key(0)
+      return
     else: discard
   elif paneShortcut(kc): discard # reserved; no bindings yet
