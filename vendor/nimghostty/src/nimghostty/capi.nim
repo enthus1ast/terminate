@@ -168,6 +168,8 @@ type
 
   GhosttyRenderStateRowCellsData* {.size: sizeof(cint).} = enum
     renderCellDataStyle = 2
+    renderCellDataBgColor = 5 ## GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR
+    renderCellDataFgColor = 6 ## GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR
     renderCellDataGraphemesUtf8 = 9
 
   # ghostty/vt/types.h (GHOSTTY_CURSOR_STYLE_*).
@@ -311,7 +313,10 @@ const
   modsNumLock* = 1'u16 shl 5
 
 const
+  terminalOptUserdata* = 1 ## GHOSTTY_TERMINAL_OPT_USERDATA
   terminalOptWritePty* = 2 ## GHOSTTY_TERMINAL_OPT_WRITE_PTY
+  terminalOptColorForeground* = 12 ## GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND
+  terminalOptColorBackground* = 13 ## GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND
 
 type
   GhosttyTerminalWritePtyFn* = proc(terminal: GhosttyTerminal,

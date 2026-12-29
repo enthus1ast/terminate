@@ -98,6 +98,22 @@ proc newTerminal*(cols = 80, rows = 24): Terminal =
   var h: GhosttyTerminal
   check ghostty_terminal_new(nil, addr h, cols.uint16, rows.uint16),
     "ghostty_terminal_new"
+  # The C trampoline (cWritePty) looks callbacks up by userdata, so the
+  # terminal must know its own handle: without this NO terminal->pty reply
+  # (DSR, DECRQM, OSC 11/12 color queries) is ever delivered.
+  check ghostty_terminal_set(h, terminalOptUserdata,
+    cast[pointer](h)), "ghostty_terminal_set(USERDATA)"
+  # Declare the default fg/bg up front (matching the library's built-in
+  # defaults). libghostty-vt answers `OSC 11 ; ?` background/foreground
+  # queries from this state; without it the query is answered with nothing
+  # and programs like nvim print E1568 ("Terminal did not respond to DSR
+  # request for 'background' color") and lose their tty-fast startup.
+  var fg = GhosttyColorRgb(r: 255, g: 255, b: 255)
+  var bg = GhosttyColorRgb(r: 0, g: 0, b: 0)
+  check ghostty_terminal_set(h, terminalOptColorForeground,
+    addr fg), "ghostty_terminal_set(COLOR_FOREGROUND)"
+  check ghostty_terminal_set(h, terminalOptColorBackground,
+    addr bg), "ghostty_terminal_set(COLOR_BACKGROUND)"
   new result
   result.h = h
 
@@ -203,6 +219,31 @@ proc graphemes(cells: GhosttyRenderStateRowCells): string =
   check res, "row_cells_get(GRAPHEMES_UTF8)"
   result = cellText(addr buf)
 
+proc readCell*(rs: RenderState): Cell =
+  ## Reads the current cell (graphemes + style) from the row-cells
+  ## iterator. The STYLE query only reflects cells with a non-default
+  ## style id; background-only cells (erase-to-end keeping the current
+  ## background, as ncurses apps such as htop rely on) carry their color
+  ## in the cell's content tag instead. Query the flattened BG/FG colors
+  ## — which resolve content-tag bgs through the palette — and merge any
+  ## color the style did not carry.
+  var st: GhosttyStyle
+  check ghostty_render_state_row_cells_get(rs.cells, renderCellDataStyle,
+    addr st), "row_cells_get(STYLE)"
+  var bg: GhosttyColorRgb
+  if ghostty_render_state_row_cells_get(rs.cells, renderCellDataBgColor,
+      addr bg) == ghosttySuccess and
+      GhosttyStyleColorTag(st.bgColor.tag) == styleColorNone:
+    st.bgColor.tag = uint8(styleColorRgb)
+    st.bgColor.value.rgb = bg
+  var fg: GhosttyColorRgb
+  if ghostty_render_state_row_cells_get(rs.cells, renderCellDataFgColor,
+      addr fg) == ghosttySuccess and
+      GhosttyStyleColorTag(st.fgColor.tag) == styleColorNone:
+    st.fgColor.tag = uint8(styleColorRgb)
+    st.fgColor.value.rgb = fg
+  Cell(text: rs.cells.graphemes, style: st)
+
 iterator rows*(rs: RenderState): tuple[y: uint16, cells: seq[Cell]] =
   ## All rows of the last `update`, in order. Safe to call repeatedly: the
   ## iterator is rewound to the captured rows at the start of each pass.
@@ -214,10 +255,7 @@ iterator rows*(rs: RenderState): tuple[y: uint16, cells: seq[Cell]] =
       addr rs.cells), "ghostty_render_state_row_get"
     var row: seq[Cell] = @[]
     while ghostty_render_state_row_cells_next(rs.cells):
-      var st: GhosttyStyle
-      check ghostty_render_state_row_cells_get(rs.cells, renderCellDataStyle,
-        addr st), "row_cells_get(STYLE)"
-      row.add Cell(text: rs.cells.graphemes, style: st)
+      row.add rs.readCell
     yield (y, row)
     inc y
 
@@ -231,10 +269,7 @@ iterator dirtyRows*(rs: RenderState): tuple[y: uint16, cells: seq[Cell]] =
       addr rs.cells), "ghostty_render_state_row_get"
     var row: seq[Cell] = @[]
     while ghostty_render_state_row_cells_next(rs.cells):
-      var st: GhosttyStyle
-      check ghostty_render_state_row_cells_get(rs.cells, renderCellDataStyle,
-        addr st), "row_cells_get(STYLE)"
-      row.add Cell(text: rs.cells.graphemes, style: st)
+      row.add rs.readCell
     yield (y, row)
 
 proc rgbColor*(c: GhosttyStyleColor, fallback: GhosttyColorRgb): GhosttyColorRgb =
