@@ -1,0 +1,251 @@
+## nimghostty — a Nim wrapper around [libghostty-vt](https://ghostty.org),
+## the terminal emulation library from the Ghostty terminal emulator.
+##
+## Feed PTY output into a `Terminal`, read the screen back with `plainText`
+## or iterate the incremental `RenderState` frames to draw a grid yourself.
+##
+## See `../ghostty/example/c-vt-stream/src/main.c` for the C flow this
+## mirrors. Requires `zig build -Demit-lib-vt` in the ghostty checkout
+## (see `nimghostty.nimble` task `buildghostty`); the library location can
+## be overridden with the `GHOSTTY_ROOT` environment variable.
+##
+## The raw bindings stay available via `nimghostty/capi`.
+
+import std/tables
+import nimghostty/capi
+
+export capi
+
+type
+  GhosttyError* = object of CatchableError
+    ## Raised when a libghostty-vt call fails.
+
+  TerminalObj = object
+    ## A virtual terminal instance. Feed it VT bytes with `write`,
+    ## read the state back with `plainText` or through a `RenderState`.
+    h: GhosttyTerminal
+  Terminal* = ref TerminalObj
+
+  PtyWriteFn* = proc(data: openArray[byte]) {.closure.}
+  ## Callback for data the terminal wants to send back to the PTY
+  ## (device status replies, cursor position reports, ...).
+
+  Cell* = object
+    ## One rendered cell from a `RenderState` frame.
+    text*: string          ## grapheme cluster ("" for empty cells)
+    style*: GhosttyStyle   ## raw style; see styleFlag* and styleColor*
+
+  RenderStateObj = object
+    ## Incremental frame source: `update` after writes, then iterate
+    ## `dirtyRows` (only rows that changed) or `rows` (everything).
+    h: GhosttyRenderState
+    iter: GhosttyRenderStateRowIterator
+    cells: GhosttyRenderStateRowCells
+  RenderState* = ref RenderStateObj
+
+var ptyCallbacks = initTable[pointer, PtyWriteFn]()
+
+proc `=destroy`*(t: var TerminalObj) =
+  if t.h != nil:
+    ptyCallbacks.del(t.h)
+    ghostty_terminal_free(t.h)
+    t.h = nil
+
+proc `=destroy`*(rs: var RenderStateObj) =
+  if rs.cells != nil:
+    ghostty_render_state_row_cells_free(rs.cells)
+    rs.cells = nil
+  if rs.iter != nil:
+    ghostty_render_state_row_iterator_free(rs.iter)
+    rs.iter = nil
+  if rs.h != nil:
+    ghostty_render_state_free(rs.h)
+    rs.h = nil
+
+# --------------------------------------------------------------- plumbing
+
+proc check*(res: GhosttyResult, op = "libghostty-vt call") =
+  ## Raises `GhosttyError` unless `res` is `ghosttySuccess`.
+  if res != ghosttySuccess:
+    raise newException(GhosttyError,
+      op & " failed with code " & $res)
+
+proc cWritePty(terminal: GhosttyTerminal, userdata: pointer,
+               data: ptr uint8, len: csize_t) {.cdecl.} =
+  let cb = ptyCallbacks.getOrDefault(userdata)
+  if cb != nil and data != nil and len > 0:
+    cb(cast[ptr UncheckedArray[byte]](data).toOpenArray(0, int(len) - 1))
+
+# ---------------------------------------------------------------- Terminal
+
+proc newTerminal*(cols = 80, rows = 24): Terminal =
+  ## Creates a terminal of `cols` x `rows` cells.
+  var h: GhosttyTerminal
+  check ghostty_terminal_new(nil, addr h, cols.uint16, rows.uint16),
+    "ghostty_terminal_new"
+  new result
+  result.h = h
+
+proc handle*(t: Terminal): GhosttyTerminal = t.h
+## The raw C handle, for `capi` calls this wrapper does not cover.
+
+proc write*(t: Terminal, s: string) =
+  ## Feeds VT-encoded bytes (e.g. PTY output) into the terminal.
+  if s.len == 0: return
+  ghostty_terminal_vt_write(t.h, cast[ptr uint8](unsafeAddr s[0]), s.len.csize_t)
+
+proc write*(t: Terminal, data: openArray[byte]) =
+  if data.len == 0: return
+  ghostty_terminal_vt_write(t.h,
+    cast[ptr uint8](unsafeAddr data[0]), data.len.csize_t)
+
+proc reset*(t: Terminal) =
+  ## Full reset (RIS) of the terminal state.
+  ghostty_terminal_reset(t.h)
+
+proc resize*(t: Terminal, cols, rows: int,
+             cellWidthPx = 0, cellHeightPx = 0) =
+  ## Resizes the terminal grid. Cell pixel size is used for image
+  ## protocols and size reports; 0 keeps the previous value.
+  check ghostty_terminal_resize(t.h, cols.uint16, rows.uint16,
+    cellWidthPx.uint32, cellHeightPx.uint32), "ghostty_terminal_resize"
+
+proc onWritePty*(t: Terminal, cb: PtyWriteFn) =
+  ## Installs (or, with `nil`, removes) the callback that receives data
+  ## the terminal wants written back to the PTY.
+  if cb == nil:
+    ptyCallbacks.del(t.h)
+    check ghostty_terminal_set(t.h, terminalOptWritePty, nil),
+      "ghostty_terminal_set(WRITE_PTY)"
+  else:
+    ptyCallbacks[t.h] = cb
+    check ghostty_terminal_set(t.h, terminalOptWritePty,
+      cast[pointer](cWritePty)), "ghostty_terminal_set(WRITE_PTY)"
+
+proc plainText*(t: Terminal, trim = true): string =
+  ## Renders the current screen as plain text through the formatter.
+  var fmt: GhosttyFormatter
+  check ghostty_formatter_terminal_new(nil, addr fmt, t.h),
+    "ghostty_formatter_terminal_new"
+  defer: ghostty_formatter_free(fmt)
+
+  var trimmed = trim
+  check ghostty_formatter_set(fmt, formatterOptTrim, addr trimmed),
+    "ghostty_formatter_set(TRIM)"
+
+  var outPtr: ptr uint8
+  var outLen: csize_t
+  check ghostty_formatter_format_alloc(fmt, nil, addr outPtr, addr outLen),
+    "ghostty_formatter_format_alloc"
+  if outLen == 0 or outPtr == nil: return ""
+  result = newString(int(outLen))
+  copyMem(addr result[0], outPtr, int(outLen))
+  ghostty_free(nil, outPtr, outLen)
+
+# ------------------------------------------------------------ RenderState
+
+proc newRenderState*(): RenderState =
+  ## Creates the reusable frame-capture objects (state, row iterator,
+  ## row cells). Call `update` after every batch of terminal writes.
+  new result
+  check ghostty_render_state_new(nil, addr result.h), "ghostty_render_state_new"
+  check ghostty_render_state_row_iterator_new(nil, addr result.iter),
+    "ghostty_render_state_row_iterator_new"
+  check ghostty_render_state_row_cells_new(nil, addr result.cells),
+    "ghostty_render_state_row_cells_new"
+
+proc update*(rs: RenderState, t: Terminal) =
+  ## Captures the terminal state. After drawing the frame, call `clean`.
+  check ghostty_render_state_update(rs.h, t.h), "ghostty_render_state_update"
+  # Hand out the state's row iterator; a freshly created one is not yet
+  # bound to the captured grid dimensions.
+  check ghostty_render_state_get(rs.h, renderDataRowIterator, addr rs.iter),
+    "ghostty_render_state_get(ROW_ITERATOR)"
+
+proc clean*(rs: RenderState) =
+  ## Marks the current frame as drawn so the next `update` only reports
+  ## changes (used by `dirtyRows`).
+  check ghostty_render_state_clean(rs.h), "ghostty_render_state_clean"
+
+func cellText(buf: ptr GhosttyBuffer): string =
+  if buf.len == 0 or buf.data == nil: return ""
+  result = newString(int(buf.len))
+  if result.len > 0:
+    copyMem(addr result[0], buf.data, int(buf.len))
+
+proc graphemes(cells: GhosttyRenderStateRowCells): string =
+  ## Reads the current cell's graphemes into a string, growing the buffer
+  ## when the library reports it is too small.
+  var stor = newSeq[uint8](64)
+  var buf = GhosttyBuffer(data: addr stor[0], cap: 64)
+  var res = ghostty_render_state_row_cells_get(cells,
+    renderCellDataGraphemesUtf8, addr buf)
+  if res == ghosttyOutOfSpace:
+    stor = newSeq[uint8](buf.len)
+    buf = GhosttyBuffer(data: addr stor[0], cap: buf.cap)
+    res = ghostty_render_state_row_cells_get(cells,
+      renderCellDataGraphemesUtf8, addr buf)
+  check res, "row_cells_get(GRAPHEMES_UTF8)"
+  result = cellText(addr buf)
+
+iterator rows*(rs: RenderState): tuple[y: uint16, cells: seq[Cell]] =
+  ## All rows of the last `update`, in order.
+  var y = 0'u16
+  while ghostty_render_state_row_iterator_next(rs.iter):
+    var cells: pointer
+    check ghostty_render_state_row_get(rs.iter, renderRowDataCells,
+      addr rs.cells), "ghostty_render_state_row_get"
+    var row: seq[Cell] = @[]
+    while ghostty_render_state_row_cells_next(rs.cells):
+      var st: GhosttyStyle
+      check ghostty_render_state_row_cells_get(rs.cells, renderCellDataStyle,
+        addr st), "row_cells_get(STYLE)"
+      row.add Cell(text: rs.cells.graphemes, style: st)
+    yield (y, row)
+    inc y
+
+iterator dirtyRows*(rs: RenderState): tuple[y: uint16, cells: seq[Cell]] =
+  ## Only the rows that changed since the last `clean`.
+  var y = 0'u16
+  while ghostty_render_state_row_iterator_next_dirty(rs.iter, addr y):
+    check ghostty_render_state_row_get(rs.iter, renderRowDataCells,
+      addr rs.cells), "ghostty_render_state_row_get"
+    var row: seq[Cell] = @[]
+    while ghostty_render_state_row_cells_next(rs.cells):
+      var st: GhosttyStyle
+      check ghostty_render_state_row_cells_get(rs.cells, renderCellDataStyle,
+        addr st), "row_cells_get(STYLE)"
+      row.add Cell(text: rs.cells.graphemes, style: st)
+    yield (y, row)
+
+proc rgbColor*(c: GhosttyStyleColor, fallback: GhosttyColorRgb): GhosttyColorRgb =
+  ## Resolves a style color to RGB; unset colors fall back to `fallback`.
+  case GhosttyStyleColorTag(c.tag)
+  of styleColorRgb: c.value.rgb
+  else: fallback
+
+proc cursorPos*(rs: RenderState): tuple[x, y: int] =
+  ## Cursor position in viewport cells (from the last `update`).
+  var x, y: cint
+  discard ghostty_render_state_get(rs.h, renderDataCursorViewportX, addr x)
+  discard ghostty_render_state_get(rs.h, renderDataCursorViewportY, addr y)
+  (x: int(x), y: int(y))
+
+proc cursorVisible*(rs: RenderState): bool =
+  var v = false
+  discard ghostty_render_state_get(rs.h, renderDataCursorVisible, addr v)
+  v
+
+proc palette*(rs: RenderState): array[256, GhosttyColorRgb] =
+  ## The terminal's active 256-color palette (from the last `update`).
+  discard ghostty_render_state_get(rs.h, renderDataColorPalette, addr result)
+
+proc colors*(rs: RenderState): tuple[fg, bg, cursor: GhosttyColorRgb] =
+  ## Default foreground, background and cursor colors.
+  result = (GhosttyColorRgb(), GhosttyColorRgb(), GhosttyColorRgb())
+  discard ghostty_render_state_get(rs.h, renderDataColorForeground,
+    addr result.fg)
+  discard ghostty_render_state_get(rs.h, renderDataColorBackground,
+    addr result.bg)
+  discard ghostty_render_state_get(rs.h, renderDataColorCursor,
+    addr result.cursor)

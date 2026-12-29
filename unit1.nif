@@ -1,0 +1,16 @@
+(.nif27)
+(form :MainForm Form
+  (width 960)
+  (height 640)
+  (caption "Terminate")
+  (position poScreenCenter)
+  (keyPreview (true))
+  (onCreate FormCreate)
+  (onKeyDown FormKeyDown)
+  (onKeyPress FormKeyPress)
+  (object :StatusBar1 StatusBar
+    (align alBottom)
+    (simplePanel (true)))
+  (object :TermPaint PaintBox
+    (align alClient)
+    (onPaint PaintTerm)))

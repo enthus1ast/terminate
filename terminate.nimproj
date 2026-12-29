@@ -1,0 +1,23 @@
+{
+  "formatVersion": 1,
+  "name": "terminate",
+  "mainFile": "terminate.nim",
+  "units": [
+    {
+      "name": "unit1",
+      "nim": "unit1.nim",
+      "nfm": "unit1.nif",
+      "isForm": true,
+      "formType": "MainForm"
+    }
+  ],
+  "fonts": [],
+  "outputDir": "build",
+  "nimFlags": [],
+  "defines": [],
+  "title": "Terminate",
+  "version": "0.1.0",
+  "runArgs": [],
+  "nimvclPath": "",
+  "autoImports": true
+}

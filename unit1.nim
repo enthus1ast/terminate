@@ -1,0 +1,224 @@
+## unit1: the code of MainForm. The form itself is described in unit1.nif.
+##
+## The terminal surface is a PaintBox (`TermPaint`); libghostty-vt (through the
+## nimghostty wrapper) does the VT emulation. The shell runs in a PTY
+## (forkpty); its output is fed into the virtual terminal, and the incremental
+## render state is drawn cell-by-cell with per-cell styles.
+{.push warning[UnusedImport]: off.}
+import std/[os, strutils]
+import nimvcl/prelude
+import nimvcl/dsl/formload
+# nimrad: imports begin
+import nimvcl/core/fdwatch
+import nimvcl/controls/paintbox
+import nimvcl/controls/statusbar
+import nimghostty
+{.pop.}
+
+when defined(posix):
+  {.passL: "-lutil".} # forkpty
+
+  type
+    Winsize {.bycopy.} = object
+      row*, col*, xpixel*, ypixel*: uint16
+
+  proc forkpty(amaster: ptr cint, name: cstring, termp: pointer,
+               winp: pointer): cint {.importc, header: "<pty.h>".}
+  proc ioctlWinSize(fd: cint, request: culong, arg: pointer): cint {.
+    importc: "ioctl", header: "<sys/ioctl.h>".}
+  proc readFd(fd: cint, buf: pointer, count: csize_t): cint {.
+    importc: "read", header: "<unistd.h>".}
+  proc writeFd(fd: cint, buf: pointer, count: csize_t): cint {.
+    importc: "write", header: "<unistd.h>".}
+  proc execv(path: cstring, argv: ptr cstring): cint {.
+    importc, header: "<unistd.h>".}
+
+  let TIOCSWINSZ {.importc, header: "<sys/ioctl.h>".}: culong
+
+const
+  DefaultCols = 80
+  DefaultRows = 24
+
+loadForm MainForm, "unit1.nif":
+  var term: Terminal
+  var rs: RenderState
+  var pal: array[256, GhosttyColorRgb]
+  var master: cint       # PTY master fd (-1: none)
+  var watch: FdWatch     # wakes the UI thread when the PTY has data
+  var blink: Timer       # cursor blink
+  var cursorOn: bool
+  var redraw: bool
+  var mono: FontSpec
+  var cellW: float32
+  var cellH: float32
+  var cols: int
+  var rows: int
+
+proc feed(self: MainForm, s: string) =
+  ## Write to the terminal and schedule a repaint.
+  if s.len == 0 or self.term == nil: return
+  self.term.write(s)
+  self.redraw = true
+  self.TermPaint.invalidate()
+
+proc setStatus(self: MainForm, s: string) =
+  self.StatusBar1.simpleText = s
+
+proc syncWindowSize(self: MainForm) =
+  when defined(posix):
+    if self.master >= 0:
+      var ws = Winsize(row: self.rows.uint16, col: self.cols.uint16)
+      discard ioctlWinSize(self.master, TIOCSWINSZ, addr ws)
+
+proc FormCreate(self: MainForm, sender: Control) =
+  self.cursorOn = true
+  self.redraw = true
+  self.mono = font(MonoFamily, 14)
+  self.term = newTerminal(DefaultCols, DefaultRows)
+  self.rs = newRenderState()
+  self.master = -1
+
+  when defined(posix):
+    putEnv("TERM", "xterm-256color")
+    var ws = Winsize(row: DefaultRows.uint16, col: DefaultCols.uint16)
+    var master: cint
+    let shell = getEnv("SHELL", "/bin/sh")
+    let pid = forkpty(addr master, nil, nil, cast[pointer](addr ws))
+    if pid < 0:
+      self.setStatus("forkpty failed")
+      return
+    if pid == 0:
+      # Child: stdin/out/err are already the PTY slave.
+      var argv = [shell.cstring, nil.cstring]
+      discard execv(shell.cstring, addr argv[0])
+      quit(127)
+    self.master = master
+    self.setStatus(shell)
+
+    let self2 = self # the PTY callbacks run outside a method call
+    self.term.onWritePty(proc(data: openArray[byte]) =
+      if data.len > 0:
+        discard writeFd(self2.master,
+          cast[pointer](unsafeAddr data[0]), data.len.csize_t))
+
+    self.watch = watchFd(master, proc() =
+      var buf = newSeq[uint8](65536)
+      let n = readFd(self2.master, addr buf[0], buf.len.csize_t)
+      if n <= 0:
+        # Shell exited: close the window.
+        self2.StatusBar1.simpleText = "shell exited"
+        close(self2)
+      else:
+        self2.term.write(buf.toOpenArray(0, n - 1))
+        self2.redraw = true
+        self2.TermPaint.invalidate())
+
+    self.blink = newTimer(self, 500)
+    self.blink.onTimer = proc(t: Timer) =
+      self2.cursorOn = not self2.cursorOn
+      self2.TermPaint.invalidate()
+    self.blink.enabled = true
+
+proc PaintTerm(self: MainForm, sender: Control, c: Canvas) =
+  if self.term == nil: return
+  # Cell metrics from the font.
+  let fm = c.fontMetrics(self.mono)
+  self.cellH = fm.lineHeight
+  self.cellW = c.measureText("M", self.mono).w
+  if self.cellW <= 0 or self.cellH <= 0: return
+
+  let p = PaintBox(sender)
+  let cols = max(1, int(p.width / self.cellW))
+  let rows = max(1, int(p.height / self.cellH))
+  if cols != self.cols or rows != self.rows:
+    self.cols = cols
+    self.rows = rows
+    self.term.resize(cols, rows, self.cellW.int32, self.cellH.int32)
+    self.syncWindowSize()
+    self.redraw = true
+
+  if self.redraw:
+    self.rs.update(self.term)
+    self.pal = self.rs.palette()
+    self.redraw = false
+
+  let def = self.rs.colors()
+  c.clear(rgb(def.bg.r.int, def.bg.g.int, def.bg.b.int))
+
+  proc resolve(col: GhosttyStyleColor, fallback: GhosttyColorRgb): Color =
+    case GhosttyStyleColorTag(col.tag)
+    of styleColorRgb:
+      rgb(col.value.rgb.r.int, col.value.rgb.g.int, col.value.rgb.b.int)
+    of styleColorPalette:
+      let e = self.pal[col.value.palette.int]
+      rgb(e.r.int, e.g.int, e.b.int)
+    of styleColorNone:
+      rgb(fallback.r.int, fallback.g.int, fallback.b.int)
+
+  proc sameStyle(a, b: GhosttyStyle): bool =
+    a.flags == b.flags and
+    a.fgColor.tag == b.fgColor.tag and
+    a.bgColor.tag == b.bgColor.tag
+
+  # Draw every row, grouping cells into runs of equal style.
+  for (y, cells) in self.rs.rows:
+    if y >= self.rows.uint16: break
+    let top = y.float32 * self.cellH
+    var i = 0
+    while i < cells.len:
+      var j = i + 1
+      while j < cells.len and sameStyle(cells[j].style, cells[i].style):
+        inc j
+      let st = cells[i].style
+      let bg = resolve(st.bgColor, def.bg)
+      let fg = resolve(st.fgColor, def.fg)
+      let x = i.float32 * self.cellW
+      let w = (j - i).float32 * self.cellW
+      if not (bg.r == def.bg.r and bg.g == def.bg.g and bg.b == def.bg.b):
+        c.fillRect(rectF(x, top, w, self.cellH), bg)
+      var run = ""
+      for k in i ..< j: run.add cells[k].text
+      if run.len > 0:
+        c.textRect(run, self.mono,
+                   rectF(x, top, w + 4, self.cellH), fg,
+                   taLeft, vaCenter, wrap = false, ellipsis = false)
+      i = j
+
+  # Block cursor.
+  if self.rs.cursorVisible() and self.cursorOn:
+    let (cx, cy) = self.rs.cursorPos()
+    if cx < self.cols and cy < self.rows:
+      c.fillRect(rectF(cx.float32 * self.cellW, cy.float32 * self.cellH,
+                       self.cellW, self.cellH),
+                 rgb(def.cursor.r.int, def.cursor.g.int, def.cursor.b.int))
+
+proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
+                 shift: ShiftState) =
+  let kc = key.uint32
+  var s = ""
+  case kc
+  of 0x0d'u32: s = "\r"          # Enter
+  of 0x08'u32: s = "\x7f"        # Backspace
+  of 0x09'u32: s = "\t"          # Tab
+  of 0x7f'u32: s = "\x1b[3~"     # Delete
+  of 0x1b'u32: s = "\x1b"        # Escape
+  of keyUp.uint32: s = "\x1b[A"
+  of keyDown.uint32: s = "\x1b[B"
+  of keyRight.uint32: s = "\x1b[C"
+  of keyLeft.uint32: s = "\x1b[D"
+  of keyHome.uint32: s = "\x1b[H"
+  of keyEnd.uint32: s = "\x1b[F"
+  of keyPageUp.uint32: s = "\x1b[5~"
+  of keyPageDown.uint32: s = "\x1b[6~"
+  else:
+    # Ctrl+letter -> control code (Ctrl+D: EOF for the shell, etc.)
+    if ssCtrl in shift and kc >= 97'u32 and kc <= 122'u32:
+      s = $chr(int(kc) - 96)
+  if s.len > 0:
+    self.feed(s)
+    key = Key(0)
+
+proc FormKeyPress(self: MainForm, sender: Control, text: var string) =
+  if text.len > 0:
+    self.feed(text)
+    text = ""
