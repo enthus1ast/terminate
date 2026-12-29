@@ -7,10 +7,16 @@
 
 ## Project structure
 
-- `src/terminate.nim` — single-file entry point; main event loop, split engine, tab management
-- `src/*.nim` — sub-modules for future expansion (pane, tab, profile)
-- `libghostty/` — Nim bindings for libghostty (VT parsing, glyph rendering)
-- `ghostling/` — C reference implementation showing libghostty usage
+- `terminate.nimproj` — NimRAD project; open it in the NimRAD IDE to design and build
+- `terminate.nim` — main program (NimRAD-managed markers)
+- `unit1.nif` / `unit1.nim` — `MainForm`: layout as designer data, terminal logic in code
+- `nim.cfg` — compiler flags (orc GC, threads, wrapper path, SDL link on macOS)
+- `vendor/nimghostty/` — Nim wrapper for libghostty-vt: raw C bindings
+  (`src/nimghostty/capi.nim`) + RAII layer (`src/nimghostty.nim`), unittest suite
+  in `tests/`. Build the library once: `cd vendor/nimghostty && nimble buildghostty`
+- `examples/ghostty_nimvcl.nim` — standalone terminal window without the designer
+- `vendor/ghostty/` — ghostty checkout (external, own git repo; builds libghostty-vt)
+- `vendor/ghostling/` — C reference implementation showing libghostty usage
 
 ## Terminal Emulator Interface
 
