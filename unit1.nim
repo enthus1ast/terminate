@@ -342,7 +342,13 @@ method paint(self: TermPane, c: Canvas) =
       if not (bg.r == def.bg.r and bg.g == def.bg.g and bg.b == def.bg.b):
         c.fillRect(rectF(x, top, w, self.cellH), bg)
       var run = ""
-      for k in i ..< j: run.add cells[k].text
+      for k in i ..< j:
+        # Blank cells carry an EMPTY text in libghostty-vt's render state,
+        # not " ": concatenating them verbatim collapsed the run ("│" + 100
+        # blanks + "│" drew both bars adjacent), so every blank cell has to
+        # contribute its space to keep the run's glyphs on their columns.
+        let t = cells[k].text
+        run.add(if t.len == 0: " " else: t)
       if run.len > 0:
         # GHOSTTY_STYLE_FLAG_BOLD (bit 0): draw the run with a bold face.
         let f = if (st.flags and 1'u16) != 0: self.monoBold else: self.mono
