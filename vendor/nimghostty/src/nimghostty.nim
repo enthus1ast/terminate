@@ -255,6 +255,20 @@ proc cursorVisible*(rs: RenderState): bool =
   discard ghostty_render_state_get(rs.h, renderDataCursorVisible, addr v)
   v
 
+proc cursorHasColor*(rs: RenderState): bool =
+  ## False when the terminal has no explicit cursor colour: the usual case
+  ## for a plain prompt, where the cursor is drawn as an inverted cell in
+  ## the foreground colour instead.
+  var v = false
+  discard ghostty_render_state_get(rs.h, renderDataColorCursorHasValue, addr v)
+  v
+
+proc cursorStyle*(rs: RenderState): GhosttyCursorStyle =
+  ## The cursor shape the terminal asked for.
+  var s = cursorStyleBlock
+  discard ghostty_render_state_get(rs.h, renderDataCursorVisualStyle, addr s)
+  result = s
+
 proc palette*(rs: RenderState): array[256, GhosttyColorRgb] =
   ## The terminal's active 256-color palette (from the last `update`).
   discard ghostty_render_state_get(rs.h, renderDataColorPalette, addr result)

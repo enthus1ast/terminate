@@ -15,9 +15,7 @@ Application.processMessages()
 proc paneOf(p: DockPanel): TermPane =
   if p.content of TermPane: TermPane(p.content) else: nil
 
-# the visible panel is the one the user actually sees and types into
-let visiblePanel = (if f.Shell2.visible: f.Shell2 else: f.Shell1)
-let pane = paneOf(visiblePanel)
+let pane = paneOf(f.Shell1)
 echo "pane: ", if pane == nil: "NIL" else: "ok"
 proc nameOf(c: Control): string =
   if c == nil: return "nil"
@@ -32,7 +30,7 @@ echo "pane: vis=", pane.isVisible, " ena=", pane.isEnabled,
       " canFocus=", pane.canFocus(), " takeFocus=", canTakeFocus(pane)
 echo "activePanel: ",
   (if f.Dock1.activePanel == nil: "nil" else: f.Dock1.activePanel.caption)
-for panel in [f.Shell1, f.Shell2]:
+for panel in [f.Shell1]:
   let pc = panel.content
   echo "panel '", panel.caption, "' vis=", panel.visible,
        " group=", (if panel.group == nil: "nil" else: "yes"),
@@ -134,7 +132,25 @@ let screen3 = pane.terminalText()
 check("Ctrl+C interrupts the shell", screen3.contains("zz-interrupted"))
 check("shell still alive after Ctrl+C", screen3.contains("sleep 30"))
 
+# Ctrl+Shift+E splits and the new side is a real, running terminal
+let nBefore = f.Dock1.panels.len
+press(Key(101'u32), {ssCtrl, ssShift})
+pump(20)
+check("split adds a panel", f.Dock1.panels.len == nBefore + 1)
+let splitPanel = f.Dock1.panels[^1]
+let splitPane = paneOf(splitPanel)
+check("split panel has a terminal pane", splitPane != nil)
+check("split panel is visible", splitPanel != nil and splitPanel.visible)
+check("split terminal runs a shell", splitPane != nil and
+      splitPane.terminalText.strip().len > 0)
+check("split makes a new group beside (not a tab)",
+      splitPanel != nil and splitPanel.group != nil and pane.panelOf() != nil and
+      splitPanel.group != pane.panelOf().group)
+check("original pane survives the split",
+      pane.terminalText().contains("zz-interrupted"))
+
 f.close()
 Application.shutdown()
 if failures > 0:
   quit(1)
+echo "uitest OK"

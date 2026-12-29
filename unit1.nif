@@ -14,6 +14,4 @@
   (object :Dock1 DockSite
     (align alClient)
     (object :Shell1 DockPanel
-      (caption "shell 1"))
-    (object :Shell2 DockPanel
-      (caption "shell 2"))))
+      (caption "shell 1"))))

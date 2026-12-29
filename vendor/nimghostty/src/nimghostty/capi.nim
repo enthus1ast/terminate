@@ -157,6 +157,7 @@ type
     renderDataColorCursor = 7
     renderDataColorCursorHasValue = 8
     renderDataColorPalette = 9
+    renderDataCursorVisualStyle = 10
     renderDataCursorVisible = 11
     renderDataCursorBlinking = 12
     renderDataCursorViewportX = 15
@@ -168,6 +169,13 @@ type
   GhosttyRenderStateRowCellsData* {.size: sizeof(cint).} = enum
     renderCellDataStyle = 2
     renderCellDataGraphemesUtf8 = 9
+
+  # ghostty/vt/types.h (GHOSTTY_CURSOR_STYLE_*).
+  GhosttyCursorStyle* {.size: sizeof(cint).} = enum
+    cursorStyleBar = 0
+    cursorStyleBlock = 1
+    cursorStyleUnderline = 2
+    cursorStyleBlockHollow = 3
 
   # ghostty/vt/key/event.h. Only the values this wrapper uses are listed;
   # the C enum is backed by int.

@@ -259,7 +259,10 @@ method paint(self: TermPane, c: Canvas) =
     self.redraw = false
 
   let def = self.rs.colors()
-  c.clear(rgb(def.bg.r.int, def.bg.g.int, def.bg.b.int))
+  # NB: clearRect, not clear: clear ignores the clip and would wipe every
+  # other pane from the whole window (only the last pane drawn would show).
+  c.clearRect(rectF(0, 0, self.width, self.height),
+              rgb(def.bg.r.int, def.bg.g.int, def.bg.b.int))
 
   proc resolve(col: GhosttyStyleColor, fallback: GhosttyColorRgb): Color =
     case GhosttyStyleColorTag(col.tag)
@@ -300,13 +303,46 @@ method paint(self: TermPane, c: Canvas) =
                    taLeft, vaCenter, wrap = false, ellipsis = false)
       i = j
 
-  # Block cursor.
+  # Cursor: a block (or bar/underline/hollow) drawn as an inverted cell in
+  # the foreground colour, unless the terminal set an explicit cursor colour.
   if self.rs.cursorVisible() and self.cursorOn and self.master >= 0:
     let (cx, cy) = self.rs.cursorPos()
-    if cx < self.cols and cy < self.rows:
-      c.fillRect(rectF(cx.float32 * self.cellW, cy.float32 * self.cellH,
-                       self.cellW, self.cellH),
-                 rgb(def.cursor.r.int, def.cursor.g.int, def.cursor.b.int))
+    if cx.int < self.cols and cy.int < self.rows:
+      let x = cx.float32 * self.cellW
+      let y = cy.float32 * self.cellH
+      let hasCol = self.rs.cursorHasColor()
+      let curBg = if hasCol:
+        rgb(def.cursor.r.int, def.cursor.g.int, def.cursor.b.int)
+      else:
+        rgb(def.fg.r.int, def.fg.g.int, def.fg.b.int)
+      case self.rs.cursorStyle()
+      of cursorStyleBar:
+        let bw = max(2.0'f32, self.cellW / 6)
+        c.fillRect(rectF(x, y, bw, self.cellH), curBg)
+      of cursorStyleUnderline:
+        c.fillRect(rectF(x, y + self.cellH - 2, self.cellW, 2), curBg)
+      of cursorStyleBlockHollow:
+        c.frameRect(rectF(x + 1, y + 1, self.cellW - 2, self.cellH - 2),
+                    curBg, 1)
+      else:
+        c.fillRect(rectF(x, y, self.cellW, self.cellH), curBg)
+        # Redraw the cell's character in the background colour (the usual
+        # inverted look); a bare cell keeps the prompt readable.
+        var ch = ""
+        for (ry, cells) in self.rs.rows:
+          if ry != cy.uint16: continue
+          if cx < cells.len: ch = cells[cx].text
+          break
+        if ch.len > 0:
+          c.textRect(ch, self.mono,
+                     rectF(x, y, self.cellW + 4, self.cellH),
+                     rgb(def.bg.r.int, def.bg.g.int, def.bg.b.int),
+                     taLeft, vaCenter, wrap = false, ellipsis = false)
+
+  # A subtle border so the extent of every pane is obvious next to the
+  # split gaps.
+  c.frameRect(rectF(0, 0, self.width, self.height),
+              self.theme.borderStrong, 1)
 
 proc newTermPane*(parent: Container = nil): TermPane =
   ## The formload constructor for the custom `TermPaint`-style control.
@@ -360,8 +396,7 @@ loadForm MainForm, "unit1.nif":
 proc newShellPane(self: MainForm, site: DockSite): TermPane =
   ## A new terminal panel, docked as a tab of the site's first group.
   inc self.shellNo
-  let panel = newDockPanel(site, "shell" & $self.shellNo,
-                           "shell " & $self.shellNo)
+  let panel = newDockPanel(site, "shell" & $self.shellNo)
   let pane = newTermPane()
   panel.content = pane
   pane.startShell()
@@ -374,20 +409,52 @@ proc activePane(self: MainForm): TermPane =
   if g != nil and g.content of TermPane:
     return TermPane(g.content)
 
+proc focusNeighbor(self: MainForm, dirX, dirY: int) =
+  ## Terminator-style Alt+arrow: activate the nearest visible panel in that
+  ## direction, preferring the one best aligned with the current pane.
+  let cur = self.Dock1.activePanel
+  if cur == nil or cur.group == nil: return
+  let cr = self.Dock1.groupRect(cur.group)
+  var best: DockPanel = nil
+  var bestScore = high(float32)
+  for p in self.Dock1.panels():
+    if p == cur or p.group == nil or not p.isVisible: continue
+    let r = self.Dock1.groupRect(p.group)
+    let dxc = (r.x + r.w / 2) - (cr.x + cr.w / 2)
+    let dyc = (r.y + r.h / 2) - (cr.y + cr.h / 2)
+    if dirX > 0 and dxc <= 0: continue
+    if dirX < 0 and dxc >= 0: continue
+    if dirY > 0 and dyc <= 0: continue
+    if dirY < 0 and dyc >= 0: continue
+    let score = abs(dyc) * 2 + abs(dxc)
+    if score < bestScore:
+      bestScore = score
+      best = p
+  if best != nil: best.activate(focus = true)
+
+proc hideTabStrips(self: MainForm) =
+  # This app is split-only: a group with a single terminal needs no tab
+  # strip, so every group hides it until a second panel joins.
+  for g in self.Dock1.groups:
+    if not g.stripAutoHide:
+      g.stripAutoHide = true
+      g.invalidate()
+
 proc closePanel(self: MainForm, panel: DockPanel) =
   if panel == nil: return
   if panel.content of TermPane: TermPane(panel.content).shutdown()
   self.panels.keepItIf(it != panel)
   discard panel.close()
+  self.hideTabStrips()
 
 proc FormCreate(self: MainForm, sender: Control) =
-  # The two panels the form file declares; give each its own shell.
-  for panel in [self.Shell1, self.Shell2]:
-    let pane = newTermPane()
-    panel.content = pane
-    pane.startShell()
-    self.panels.add panel
-    inc self.shellNo
+  # The panel the form file declares; give it a shell.
+  let pane = newTermPane()
+  self.Shell1.content = pane
+  pane.startShell()
+  self.panels.add self.Shell1
+  inc self.shellNo
+  self.hideTabStrips()
 
   self.Dock1.onActivate = proc(site: DockSite, panel: DockPanel) =
     self.StatusBar1.simpleText = panel.caption
@@ -424,29 +491,47 @@ proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
     ssShift in shift and kc >= 97'u32 and kc <= 122'u32
   if ctrl and ssShift in shift:
     case kc
-    of 101'u32: # e — split vertically (side by side)
-      let target = self.activePane()
+    of 101'u32: # e — split vertically (side by side), like terminator
+      let target = self.Dock1.activePanel
       if target != nil:
-        let pane = self.newShellPane(self.Dock1)
-        let panel = pane.panelOf()
-        self.Dock1.dock(panel, target, dsRight)
-        panel.caption = "shell " & $self.shellNo
+        discard self.newShellPane(self.Dock1)
+        let panel = self.panels[^1]
+        self.Dock1.dock(panel, target, dsRight, 0.5)
+        panel.activate(focus = true)
+        self.hideTabStrips()
         key = Key(0)
         return
     of 111'u32: # o — split horizontally (top/bottom)
-      let target = self.activePane()
+      let target = self.Dock1.activePanel
       if target != nil:
-        let pane = self.newShellPane(self.Dock1)
-        let panel = pane.panelOf()
-        self.Dock1.dock(panel, target, dsBottom)
-        panel.caption = "shell " & $self.shellNo
+        discard self.newShellPane(self.Dock1)
+        let panel = self.panels[^1]
+        self.Dock1.dock(panel, target, dsBottom, 0.5)
+        panel.activate(focus = true)
+        self.hideTabStrips()
         key = Key(0)
         return
     else: discard
+  elif ssAlt in shift:
+    # Terminator-style Alt+arrow: move between terminals.
+    case kc
+    of 0x40000052'u32: self.focusNeighbor(0, -1); key = Key(0); return
+    of 0x40000051'u32: self.focusNeighbor(0, 1); key = Key(0); return
+    of 0x40000050'u32: self.focusNeighbor(-1, 0); key = Key(0); return  # left
+    of 0x4000004f'u32: self.focusNeighbor(1, 0); key = Key(0); return   # right
+    else: discard
   elif ctrl:
     case kc
-    of 116'u32: # t — new terminal as a tab
-      discard self.newShellPane(self.Dock1)
+    of 116'u32: # t — new terminal: a split to the right (this app is split-only)
+      let target = self.Dock1.activePanel
+      if target != nil:
+        discard self.newShellPane(self.Dock1)
+        let panel = self.panels[^1]
+        self.Dock1.dock(panel, target, dsRight, 0.5)
+        panel.activate(focus = true)
+      else:
+        discard self.newShellPane(self.Dock1)
+      self.hideTabStrips()
       key = Key(0)
       return
     of 119'u32: # w — close the active terminal
