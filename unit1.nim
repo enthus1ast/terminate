@@ -73,6 +73,14 @@ type
 
 method canFocus*(p: TermPane): bool = p.isVisible and p.isEnabled
 
+method wantsTextInput*(p: TermPane): bool = true
+  ## Without this the platform stops SDL text input while the pane has focus
+  ## and no character ever arrives through `onKeyPress`.
+
+proc terminalText*(self: TermPane): string =
+  ## The screen contents as plain text (tests and the future copy action).
+  if self.term == nil: "" else: self.term.plainText()
+
 proc feed(self: TermPane, s: string) =
   ## Write to the terminal and schedule a repaint.
   if s.len == 0 or self.term == nil: return
@@ -229,6 +237,7 @@ proc newTermPane*(parent: Container = nil): TermPane =
   ## The formload constructor for the custom `TermPaint`-style control.
   new result
   result.initPaintBox(parent)
+  result.tabStop = true   # a Tab stop, so `DockPanel.activate(focus=true)` focuses it
   if parent != nil: parent.insertControl result
 
   let self = result # the handlers run outside a method call
@@ -311,9 +320,20 @@ proc FormCreate(self: MainForm, sender: Control) =
     self.panels.keepItIf(it != panel)
 
 proc FormShow(self: MainForm, sender: Control) =
-  # PaintBox-like panes need focus for text input; start on the first pane.
-  let p = self.activePane()
-  if p != nil: p.setFocus() else: self.Shell1.setFocus()
+  # Text input goes only to the focused control, and a hidden DockPanel
+  # refuses focus: activate a panel (this shows its tab and focuses its
+  # first tab stop, the TermPane) instead of focusing a panel directly.
+  var target = self.Dock1.activePanel
+  if target == nil or target.group == nil:
+    for panel in self.panels:
+      if panel.group != nil:
+        target = panel
+        break
+  if target != nil:
+    target.activate(focus = true)
+  else:
+    let p = self.activePane()
+    if p != nil: p.setFocus()
 
 proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
                  shift: ShiftState) =
