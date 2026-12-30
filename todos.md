@@ -102,3 +102,4 @@
   text runs at the selection boundaries, so a re-anchored fragment shifted
   its glyphs by the sub-pixel advance difference; now only the background
   FILL is split and each run's text is drawn once
+- TODO drag and drop files into the terminal adds the path to the file
