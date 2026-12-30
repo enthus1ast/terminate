@@ -12,3 +12,6 @@ vendor/ghostling/
 # App binary and stray screenshots
 /terminate
 /*.png
+
+# bug reference screenshots (kept locally, not in git)
+/bugs/
