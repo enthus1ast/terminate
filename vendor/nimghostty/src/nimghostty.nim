@@ -297,6 +297,22 @@ iterator rows*(rs: RenderState): tuple[y: uint16, cells: seq[Cell]] =
     yield (y, row)
     inc y
 
+proc rowSelections*(rs: RenderState):
+    seq[tuple[y: uint16, x0, x1: uint16]] =
+  ## Row-local selection ranges of the last `update` (inclusive columns;
+  ## rows that do not intersect the selection are skipped). Empty when
+  ## there is no selection.
+  check ghostty_render_state_get(rs.h, renderDataRowIterator, addr rs.iter)
+  var y = 0'u16
+  while ghostty_render_state_row_iterator_next(rs.iter):
+    var sel: GhosttyRenderStateRowSelection
+    sel.size = sizeof(GhosttyRenderStateRowSelection).csize_t
+    let r = ghostty_render_state_row_get(rs.iter, renderRowDataSelection,
+      addr sel)
+    if r == ghosttySuccess:
+      result.add (y, sel.startX, sel.endX)
+    inc y
+
 iterator dirtyRows*(rs: RenderState): tuple[y: uint16, cells: seq[Cell]] =
   ## Only the rows that changed since the last `clean`. Safe to call
   ## repeatedly: the iterator is rewound at the start of each pass.
@@ -417,3 +433,152 @@ proc colors*(rs: RenderState): tuple[fg, bg, cursor: GhosttyColorRgb] =
     addr result.bg)
   discard ghostty_render_state_get(rs.h, renderDataColorCursor,
     addr result.cursor)
+# ----------------------------------------------------------------- selection
+
+type
+  SelectionGestureObj = object
+    ## Per-terminal mouse-gesture state for text selection: press records
+    ## the click anchor, drag produces selection snapshots, release ends
+    ## the click sequence. Create with `newSelectionGesture`, drive with
+    ## `selectionGesture`, free with `freeSelectionGesture` while the
+    ## terminal is still alive.
+    g: GhosttySelectionGesture
+    evPress, evDrag, evRelease, evDeepPress: GhosttySelectionGestureEvent
+  SelectionGesture* = ref SelectionGestureObj
+
+  SelectionKind* = enum
+    ## Mirrors GhosttySelectionGestureEventType; only the event kinds the
+    ## app uses are listed. The ordinals must match the C enum exactly.
+    selPress = 0
+    selRelease = 1
+    selDrag = 2
+    selDeepPress = 4
+
+proc `=destroy`(sg: var SelectionGestureObj) =
+  # Safety net; `freeSelectionGesture` should already have run while the
+  # terminal was alive. free(g, nil) is documented as safe afterwards.
+  for ev in [sg.evPress, sg.evDrag, sg.evRelease, sg.evDeepPress]:
+    if ev != nil: ghostty_selection_gesture_event_free(ev)
+  sg.evPress = nil
+  sg.evDrag = nil
+  sg.evRelease = nil
+  sg.evDeepPress = nil
+  if sg.g != nil:
+    ghostty_selection_gesture_free(sg.g, nil)
+    sg.g = nil
+
+proc newSelectionGesture*(): SelectionGesture =
+  new result
+  check ghostty_selection_gesture_new(nil, addr result.g),
+    "ghostty_selection_gesture_new"
+  check ghostty_selection_gesture_event_new(nil, addr result.evPress,
+    cint(selPress)), "gesture_event_new(press)"
+  check ghostty_selection_gesture_event_new(nil, addr result.evDrag,
+    cint(selDrag)), "gesture_event_new(drag)"
+  check ghostty_selection_gesture_event_new(nil, addr result.evRelease,
+    cint(selRelease)), "gesture_event_new(release)"
+  check ghostty_selection_gesture_event_new(nil, addr result.evDeepPress,
+    cint(selDeepPress)), "gesture_event_new(deep_press)"
+
+proc freeSelectionGesture*(sg: SelectionGesture, t: Terminal) =
+  ## Frees the gesture and its events while `t` is still alive, so any
+  ## tracked refs the gesture owns are released against the terminal.
+  if sg.g == nil: return
+  if sg.evPress != nil: ghostty_selection_gesture_event_free(sg.evPress)
+  if sg.evDrag != nil: ghostty_selection_gesture_event_free(sg.evDrag)
+  if sg.evRelease != nil: ghostty_selection_gesture_event_free(sg.evRelease)
+  if sg.evDeepPress != nil:
+    ghostty_selection_gesture_event_free(sg.evDeepPress)
+  sg.evPress = nil
+  sg.evDrag = nil
+  sg.evRelease = nil
+  sg.evDeepPress = nil
+  ghostty_selection_gesture_free(sg.g, t.h)
+  sg.g = nil
+
+proc mkViewportPoint*(x, y: int): GhosttyPoint =
+  ## Viewport-relative point (relative to the top of what is on screen).
+  result.tag = pointTagViewport
+  result.value.coordinate.x = uint16(x)
+  result.value.coordinate.y = uint32(y)
+
+proc gridRef*(t: Terminal, x, y: int): GhosttyGridRef =
+  ## Grid reference for the cell at viewport coordinates (column `x`,
+  ## row `y`), i.e. relative to what is currently on screen.
+  check ghostty_terminal_grid_ref(t.h, mkViewportPoint(x, y), addr result),
+    "ghostty_terminal_grid_ref"
+
+proc setSelection*(t: Terminal, sel: ptr GhosttySelection) =
+  ## Installs `sel` as the terminal's active selection (render state marks
+  ## the cells). Passing nil clears it.
+  check ghostty_terminal_set(t.h, terminalOptSelection, sel),
+    "ghostty_terminal_set(SELECTION)"
+
+proc selectionText*(t: Terminal, sel: ptr GhosttySelection): string =
+  ## The selection as plain text (trailing whitespace trimmed per line).
+  ## `sel` nil formats the whole screen.
+  var fmt: GhosttyFormatter
+  check ghostty_formatter_terminal_new(nil, addr fmt, t.h),
+    "ghostty_formatter_terminal_new"
+  defer: ghostty_formatter_free(fmt)
+  var emit = formatterFormatPlain
+  check ghostty_formatter_set(fmt, formatterOptEmit, addr emit),
+    "formatter_set(EMIT)"
+  var trim = true
+  check ghostty_formatter_set(fmt, formatterOptTrim, addr trim),
+    "formatter_set(TRIM)"
+  if sel != nil:
+    check ghostty_formatter_set(fmt, formatterOptSelection, sel),
+      "formatter_set(SELECTION)"
+  var buf: ptr uint8
+  var len: csize_t = 0
+  check ghostty_formatter_format_alloc(fmt, nil, addr buf, addr len),
+    "ghostty_formatter_format_alloc"
+  defer: ghostty_free(nil, buf, len)
+  if len == 0: return ""
+  result = newString(int(len))
+  copyMem(addr result[0], buf, int(len))
+
+proc selectionGesture*(sg: SelectionGesture, t: Terminal,
+                       kind: SelectionKind,
+                       x, y: int, px, py: float32,
+                       cols = 0, cellW = 0.0'f32,
+                       screenH = 0.0'f32): tuple[ok: bool,
+                       sel: GhosttySelection] =
+  ## Applies one gesture event and reports whether it produced a selection.
+  ## For `selDrag`, `cols`, `cellW` and `screenH` describe the display
+  ## geometry (required by the library for drags).
+  let ev = case kind
+           of selPress: sg.evPress
+           of selDrag: sg.evDrag
+           of selRelease: sg.evRelease
+           of selDeepPress: sg.evDeepPress
+  var r = GhosttyGridRef()
+  if x >= 0 and y >= 0:
+    # A release outside the grid is legal (the library records "pointer did
+    # not map to a cell"); press/drag callers clamp their coordinates.
+    if kind == selRelease:
+      if ghostty_terminal_grid_ref(t.h, mkViewportPoint(x, y), addr r) !=
+          ghosttySuccess:
+        r = GhosttyGridRef()
+    else:
+      r = t.gridRef(x, y)
+  check ghostty_selection_gesture_event_set(ev,
+    cint(selGestureOptRef), addr r), "gesture_event_set(REF)"
+  var pos = GhosttySurfacePosition(x: cdouble(px), y: cdouble(py))
+  discard ghostty_selection_gesture_event_set(ev,
+    cint(selGestureOptPosition), addr pos)
+  if cols > 0 and cellW > 0.0'f32:
+    var geo = GhosttySelectionGestureGeometry(
+      columns: uint32(cols), cellWidth: uint32(cellW),
+      paddingLeft: 0, screenHeight: uint32(screenH))
+    check ghostty_selection_gesture_event_set(ev,
+      cint(selGestureOptGeometry), addr geo), "gesture_event_set(GEOMETRY)"
+  var sel: GhosttySelection
+  let res = ghostty_selection_gesture_event(sg.g, t.h, ev, addr sel)
+  if res == ghosttySuccess:
+    result = (ok: true, sel: sel)
+  elif res == ghosttyNoValue:
+    result = (ok: false, sel: sel)
+  else:
+    check(res, "ghostty_selection_gesture_event")

@@ -106,6 +106,10 @@ type
     childPid: cint      # child behind the PTY, for SIGWINCH on resize
     exited: bool
     sbDrag: bool        # dragging the scrollbar thumb
+    selG: SelectionGesture   # mouse-gesture state for text selection
+    sel: GhosttySelection    # latest selection snapshot (kept for copying)
+    hasSel: bool
+    selDrag: bool        # dragging a text selection
     ownerExit*: proc(self: TermPane)  # the shell died: owner closes the panel
 
 method canFocus*(p: TermPane): bool = p.isVisible and p.isEnabled
@@ -135,6 +139,33 @@ proc sendToPty*(self: TermPane, s: string) =
 proc scrolledBack*(self: TermPane): bool =
   ## True while the viewport is scrolled up into the scrollback.
   self.term != nil and not self.term.atBottom()
+
+proc cellAt*(self: TermPane, x, y: float32): tuple[col, row: int] =
+  ## Pane pixel position to the cell under it (viewport coordinates, clamped
+  ## into the grid).
+  (clamp(int(x / self.cellW), 0, self.cols - 1),
+   clamp(int(y / self.cellH), 0, self.rows - 1))
+
+proc selApply(self: TermPane, sel: GhosttySelection) =
+  ## Install a selection snapshot so the terminal marks the cells (and the
+  ## renderer can highlight them) and remember it for Ctrl+Shift+C.
+  self.sel = sel
+  self.hasSel = true
+  self.term.setSelection(addr self.sel)
+  self.redraw = true
+  self.invalidate()
+
+proc clearSel(self: TermPane) =
+  if not self.hasSel: return
+  self.hasSel = false
+  if self.term != nil: self.term.setSelection(nil)
+  self.redraw = true
+  self.invalidate()
+
+proc copySel*(self: TermPane) =
+  ## Selection to the system clipboard as plain text.
+  if self.hasSel and self.term != nil:
+    Application.clipboard = self.term.selectionText(addr self.sel)
 
 const SbarW* = 10'f32  # scrollbar width in px (hit area and drawing)
 
@@ -266,6 +297,12 @@ proc shutdown*(self: TermPane) =
   self.exited = true
   if self.watch != nil: self.watch.stop()
   if self.blink != nil: self.blink.enabled = false
+  if self.selG != nil and self.term != nil:
+    # Free the gesture while the terminal is alive so any tracked refs it
+    # owns are released against the terminal.
+    freeSelectionGesture(self.selG, self.term)
+    self.selG = nil
+  self.hasSel = false
   if self.master >= 0:
     discard closeFd(self.master)
     self.master = -1
@@ -284,6 +321,7 @@ proc startShell*(self: TermPane) =
   self.term = newTerminal(DefaultCols, DefaultRows)
   self.rs = newRenderState()
   self.enc = newKeyEncoder()
+  self.selG = newSelectionGesture()
   self.cursorOn = true
   self.redraw = true
   self.fontSize = 14
@@ -409,21 +447,42 @@ method paint(self: TermPane, c: Canvas) =
     a.flags == b.flags and sameColor(a.fgColor, b.fgColor) and
     sameColor(a.bgColor, b.bgColor)
 
-  # Draw every row, grouping cells into runs of equal style.
+  # Draw every row, grouping cells into runs of equal style. Runs are also
+  # split at the selection's row-local range boundaries so the highlight is
+  # painted under the text and cells keep their own fg colors.
+  var selRanges: seq[tuple[y: uint16, x0, x1: uint16]] = @[]
+  if self.hasSel: selRanges = self.rs.rowSelections()
+  let selBg = rgb(40, 76, 120)
+
   for (y, cells) in self.rs.rows:
     if y >= self.rows.uint16: break
     let top = y.float32 * self.cellH
+    var selX0 = -1
+    var selX1 = -1
+    for r in selRanges:
+      if r.y == y:
+        selX0 = r.x0.int
+        selX1 = r.x1.int
+        break
+    let inSel = (if selX0 >= 0:
+      proc(k: int): bool = k >= selX0 and k <= selX1
+    else:
+      proc(k: int): bool = false)
     var i = 0
     while i < cells.len:
       var j = i + 1
-      while j < cells.len and sameStyle(cells[j].style, cells[i].style):
+      while j < cells.len and sameStyle(cells[j].style, cells[i].style) and
+          inSel(j) == inSel(i):
         inc j
       let st = cells[i].style
       let bg = resolve(st.bgColor, def.bg)
       let fg = resolve(st.fgColor, def.fg)
       let x = i.float32 * self.cellW
       let w = (j - i).float32 * self.cellW
-      if not (bg.r == def.bg.r and bg.g == def.bg.g and bg.b == def.bg.b):
+      if inSel(i):
+        # Selected: the highlight replaces the cell background.
+        c.fillRect(rectF(x, top, w, self.cellH), selBg)
+      elif not (bg.r == def.bg.r and bg.g == def.bg.g and bg.b == def.bg.b):
         c.fillRect(rectF(x, top, w, self.cellH), bg)
       var run = ""
       for k in i ..< j:
@@ -523,6 +582,18 @@ proc newTermPane*(parent: Container = nil): TermPane =
       self.scrollBy(if kv == 0x4000004b'u32: -self.rows else: self.rows)
       key = Key(0)
       return
+    # Copy/paste: Ctrl+Shift+C / Ctrl+Shift+V (gnome-terminal convention:
+    # plain Ctrl+C stays SIGINT for the app on the selection).
+    if ssCtrl in shift and ssShift in shift:
+      if kv == 0x63'u32 or kv == 0x43'u32: # c / C
+        self.copySel()
+        key = Key(0)
+        return
+      if kv == 0x76'u32 or kv == 0x56'u32: # v / V
+        let text = Application.clipboard
+        if text.len > 0: self.sendToPty(text)
+        key = Key(0)
+        return
     let (gk, unshifted) = mapGhosttyKey(key)
     if gk == keyUnidentified: return   # modifiers and keys we do not send
     let mods = modsOf(shift)
@@ -568,20 +639,50 @@ proc newTermPane*(parent: Container = nil): TermPane =
   self.onMouseDown = proc(sender: Control, button: MouseButton,
                           shift: ShiftState, x, y: float32) =
     # Grabbing the scrollbar (its 10px strip on the right) starts a drag;
-    # the press also starts the pointer capture, so moves keep arriving.
+    # anywhere else a left press starts a text-selection gesture. The press
+    # also starts the pointer capture, so moves keep arriving.
     if self.term == nil or button != mbLeft: return
-    let (sTotal, _, sLen) = self.term.scrollbar
-    if sTotal <= sLen: return
     if x >= self.width - SbarW:
-      self.sbDrag = true
-      self.sbDragTo(y)
+      let (sTotal, _, sLen) = self.term.scrollbar
+      if sTotal > sLen:
+        self.sbDrag = true
+        self.sbDragTo(y)
+        return
+    if self.selG == nil or self.cols <= 0 or self.cellW <= 0: return
+    # A plain click clears the previous selection; a double-click selects
+    # the word under the pointer (the gesture's deep-press behavior).
+    let (col, row) = self.cellAt(x, y)
+    self.clearSel()
+    let press = self.selG.selectionGesture(self.term, selPress, col, row, x, y)
+    if press.ok: self.selApply(press.sel)
+    if ssDouble in shift:
+      let word = self.selG.selectionGesture(
+        self.term, selDeepPress, col, row, x, y)
+      if word.ok: self.selApply(word.sel)
+    self.selDrag = true
 
   self.onMouseMove = proc(sender: Control, shift: ShiftState, x, y: float32) =
-    if self.sbDrag: self.sbDragTo(y)
+    if self.sbDrag:
+      self.sbDragTo(y)
+    elif self.selDrag and self.selG != nil and self.cols > 0:
+      let (col, row) = self.cellAt(x, y)
+      let drag = self.selG.selectionGesture(
+        self.term, selDrag, col, row, x, y,
+        cols = self.cols, cellW = self.cellW, screenH = self.height)
+      if drag.ok: self.selApply(drag.sel)
 
   self.onMouseUp = proc(sender: Control, button: MouseButton,
                         shift: ShiftState, x, y: float32) =
     self.sbDrag = false
+    if self.selDrag:
+      self.selDrag = false
+      if self.selG != nil and self.term != nil and self.cols > 0:
+        # Release ends the click sequence; outside the pane it records "no
+        # cell" instead of clamping to an edge cell.
+        let inside = x >= 0 and x < self.width and y >= 0 and y < self.height
+        let (col, row) = self.cellAt(x, y)
+        discard self.selG.selectionGesture(self.term, selRelease,
+          (if inside: col else: -1), (if inside: row else: -1), x, y)
 
   self.onMouseWheel = proc(sender: Control, shift: ShiftState,
                            dx, dy: float32, handled: var bool) =

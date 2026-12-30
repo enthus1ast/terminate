@@ -145,9 +145,10 @@ type
     formatterFormatHtml = 2
 
   GhosttyFormatterOption* {.size: sizeof(cint).} = enum
-    formatterOptEmit = 1    ## value: GhosttyFormatterFormat
-    formatterOptUnwrap = 2  ## value: bool
-    formatterOptTrim = 3    ## value: bool
+    formatterOptEmit = 1      ## value: GhosttyFormatterFormat
+    formatterOptUnwrap = 2    ## value: bool
+    formatterOptTrim = 3      ## value: bool
+    formatterOptSelection = 4 ## value: GhosttySelection (whole screen if unset)
 
   # Only the values this wrapper uses are listed. Backed by int (cint).
   GhosttyRenderStateData* {.size: sizeof(cint).} = enum
@@ -165,6 +166,14 @@ type
 
   GhosttyRenderStateRowData* {.size: sizeof(cint).} = enum
     renderRowDataCells = 3
+    renderRowDataSelection = 4 ## GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION
+
+  # ghostty/vt/render.h: sized struct for renderRowDataSelection. Set size
+  # before querying; NO_VALUE when the row does not intersect the selection.
+  GhosttyRenderStateRowSelection* {.bycopy.} = object
+    size*: csize_t
+    startX*: uint16   ## C: start_x, inclusive column
+    endX*: uint16     ## C: end_x, inclusive column
 
   GhosttyRenderStateRowCellsData* {.size: sizeof(cint).} = enum
     renderCellDataStyle = 2
@@ -482,3 +491,121 @@ proc ghostty_key_event_set_unshifted_codepoint*(event: GhosttyKeyEvent,
 
 proc ghostty_key_event_set_utf8*(event: GhosttyKeyEvent,
                                  utf8: GhosttyString): GhosttyResult {.importc.}
+# ----------------------------------------------------------------- selection
+
+const
+  terminalOptSelection* = 22 ## GHOSTTY_TERMINAL_OPT_SELECTION
+  ## value: GhosttySelection*. The terminal copies the selection into
+  ## terminal-owned tracked state; NULL clears it.
+
+type
+  # ghostty/vt/point.h
+  GhosttyPointTag* {.size: sizeof(cint).} = enum
+    pointTagActive = 0
+    pointTagViewport = 1 ## visible viewport; y is relative to the view top
+    pointTagScreen = 2
+    pointTagHistory = 3
+
+  GhosttyPointCoordinate* {.bycopy.} = object
+    x*: uint16     ## column
+    y*: uint32     ## row (may exceed the page size for screen/history tags)
+
+  GhosttyPointValue* {.bycopy, union.} = object
+    coordinate*: GhosttyPointCoordinate
+    pad2*: array[2, culonglong] ## C field is named `_padding`; unions overlap
+
+  GhosttyPoint* {.bycopy.} = object
+    tag*: GhosttyPointTag
+    value*: GhosttyPointValue
+
+  # ghostty/vt/grid_ref.h (16 bytes on 64-bit)
+  GhosttyGridRef* {.bycopy.} = object
+    node*: pointer  ## opaque page storage; do not dereference
+    x*, y*: uint16  ## cell column/row within the page
+
+  # ghostty/vt/selection.h (40 bytes on 64-bit)
+  GhosttySelection* {.bycopy.} = object
+    start*: GhosttyGridRef
+    `end`*: GhosttyGridRef
+    rectangle*: bool
+
+  # ghostty/vt/types.h
+  GhosttySurfacePosition* {.bycopy.} = object
+    x*, y*: cdouble ## pointer position in surface pixels
+
+  GhosttySelectionGestureImpl {.incompleteStruct.} = object
+  GhosttySelectionGesture* = ptr GhosttySelectionGestureImpl
+
+  GhosttySelectionGestureEventImpl {.incompleteStruct.} = object
+  GhosttySelectionGestureEvent* = ptr GhosttySelectionGestureEventImpl
+
+  GhosttySelectionGestureGeometry* {.bycopy.} = object
+    columns*: uint32
+    cellWidth*: uint32    ## C: cell_width, surface pixels (non-zero)
+    paddingLeft*: uint32  ## C: padding_left
+    screenHeight*: uint32 ## C: screen_height (non-zero)
+
+  GhosttySelectionGestureEventType* {.size: sizeof(cint).} = enum
+    selGesturePress = 0
+    selGestureRelease = 1
+    selGestureDrag = 2
+    selGestureAutoscrollTick = 3
+    selGestureDeepPress = 4
+
+  GhosttySelectionGestureEventOption* {.size: sizeof(cint).} = enum
+    selGestureOptRef = 1            ## GhosttyGridRef*, required for press/drag
+    selGestureOptPosition = 2       ## GhosttySurfacePosition*
+    selGestureOptRepeatDistance = 3 ## double*
+    selGestureOptTimeNs = 4         ## uint64_t*
+    selGestureOptRepeatIntervalNs = 5 ## uint64_t*
+    selGestureOptWordBoundaries = 6 ## GhosttyCodepoints*
+    selGestureOptBehaviors = 7      ## GhosttySelectionGestureBehaviors*
+    selGestureOptRectangle = 8      ## bool*
+    selGestureOptGeometry = 9       ## geometry*, required for drag
+    selGestureOptViewport = 10      ## GhosttyPointCoordinate*, autoscroll
+
+  GhosttySelectionGestureData* {.size: sizeof(cint).} = enum
+    selGestureDataInvalid = 0
+    selGestureDataClickCount = 1    ## uint8_t*
+    selGestureDataDragged = 2       ## bool*
+    selGestureDataAutoscroll = 3    ## GhosttySelectionGestureAutoscroll*
+    selGestureDataBehavior = 4      ## GhosttySelectionGestureBehavior*
+    selGestureDataAnchor = 5        ## GhosttyGridRef*
+
+proc ghostty_terminal_grid_ref*(terminal: GhosttyTerminal,
+                                point: GhosttyPoint,
+                                outRef: ptr GhosttyGridRef): GhosttyResult {.importc.}
+
+proc ghostty_selection_gesture_new*(allocator: pointer,
+                                    outGesture: ptr GhosttySelectionGesture): GhosttyResult {.importc.}
+
+proc ghostty_selection_gesture_free*(gesture: GhosttySelectionGesture,
+                                     terminal: GhosttyTerminal) {.importc.}
+
+proc ghostty_selection_gesture_reset*(gesture: GhosttySelectionGesture,
+                                      terminal: GhosttyTerminal) {.importc.}
+
+proc ghostty_selection_gesture_event_new*(
+    allocator: pointer,
+    outEvent: ptr GhosttySelectionGestureEvent,
+    eventType: cint): GhosttyResult {.importc.}
+
+proc ghostty_selection_gesture_event_free*(
+    event: GhosttySelectionGestureEvent) {.importc.}
+
+proc ghostty_selection_gesture_event_set*(
+    event: GhosttySelectionGestureEvent,
+    option: cint,
+    value: pointer): GhosttyResult {.importc.}
+
+proc ghostty_selection_gesture_event*(
+    gesture: GhosttySelectionGesture,
+    terminal: GhosttyTerminal,
+    event: GhosttySelectionGestureEvent,
+    outSelection: ptr GhosttySelection): GhosttyResult {.importc.}
+
+proc ghostty_selection_gesture_get*(
+    gesture: GhosttySelectionGesture,
+    terminal: GhosttyTerminal,
+    data: cint,
+    value: pointer): GhosttyResult {.importc.}
