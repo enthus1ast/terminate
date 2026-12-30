@@ -19,5 +19,23 @@
   "version": "0.1.0",
   "runArgs": [],
   "nimvclPath": "",
-  "autoImports": true
+  "autoImports": true,
+  "buildProfiles": [
+    {
+      "id": "debug",
+      "name": "Debug",
+      "buildMode": "debug"
+    },
+    {
+      "id": "release",
+      "name": "Release",
+      "buildMode": "release",
+      "compilerArgs": [
+        "--opt:speed",
+        "-d:release",
+        "-d:lto",
+        "--passl:-s"
+      ]
+    }
+  ]
 }

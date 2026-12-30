@@ -103,3 +103,7 @@
   its glyphs by the sub-pixel advance difference; now only the background
   FILL is split and each run's text is drawn once
 - TODO drag and drop files into the terminal adds the path to the file
+- TODO add a plugin mechanism, that allows for example to color TODO,DOING,DONE 
+- TODO make the scrolling speed configurable (its a little too fast with touchpad)
+- TODO (later) make a client server architecture and define a network protocol.
+    We basically want tmux like functionallity but just with terminate 
