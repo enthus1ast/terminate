@@ -27,6 +27,7 @@ import nimghostty
 import config
 import settings
 import themes
+import highlights
 {.pop.}
 
 # GhosttyKey values that collide with nimvcl's Key constants (keyHome, ...):
@@ -534,6 +535,13 @@ method paint(self: TermPane, c: Canvas) =
   var linkArr: seq[bool] = @[]
   var roff: seq[int] = @[]
   var run = ""
+  # Regex highlighting (TODO/DOING/DONE ...): the row's text with per-cell
+  # start offsets, the match spans, and a per-row COPY of the cell styles
+  # the match recolours (the render state's own cells stay untouched).
+  var rowText = ""
+  var colOff: seq[int] = @[]
+  var hlSpans: seq[Span] = @[]
+  var stArr: seq[GhosttyStyle] = @[]
   # Height of a text line in this font, so runs can be vertically centred
   # without measuring every one of them (see the drawText call below).
   let lineH = c.measureText("Mg", self.mono).h
@@ -558,20 +566,40 @@ method paint(self: TermPane, c: Canvas) =
     if wideArr.len < cells.len:
       wideArr.setLen(cells.len)
       linkArr.setLen(cells.len)
+    rowText.setLen(0)
+    colOff.setLen(cells.len)
+    stArr.setLen(cells.len)
+    # Cell carries a string too, so the styles cannot be copied as a block.
+    for k in 0 ..< cells.len:
+      stArr[k] = cells[k].style
     for k in 0 ..< cells.len:
       wideArr[k] = false
       linkArr[k] = false
-      if cells[k].text.len > 0:
+      colOff[k] = rowText.len
+      let t = cells[k].text
+      rowText.add(if t.len == 0: " " else: t)
+      if t.len > 0:
         let fl = self.term.cellWideLink(k, y.int)
         wideArr[k] = fl.wide
         linkArr[k] = fl.hasLink
+    # Recolour matching cells in the style copy; the run painter below then
+    # splits runs at the style changes and paints the new colour for free.
+    if anyRules():
+      spans(rowText, hlSpans)
+      for sp in hlSpans:
+        var k = 0
+        while k < cells.len and colOff[k] < sp.a: inc k
+        while k < cells.len and colOff[k] < sp.b:
+          stArr[k].fgColor.tag = 2.uint8
+          stArr[k].fgColor.value.rgb = sp.color
+          inc k
     var i = 0
     while i < cells.len:
       if wideArr[i]:
         # Width-2 glyph (emoji, CJK, ...): paint its background across the
         # two columns and centre the grapheme over them; the spacer-tail
         # cell behind it contributes nothing.
-        let stw = cells[i].style
+        let stw = stArr[i]
         var bgw = resolve(stw.bgColor, def.bg)
         var fgw = resolve(stw.fgColor, def.fg)
         if (stw.flags and 16'u16) != 0:
@@ -610,10 +638,10 @@ method paint(self: TermPane, c: Canvas) =
           i += 2
         continue
       var j = i + 1
-      while j < cells.len and sameStyle(cells[j].style, cells[i].style) and
+      while j < cells.len and sameStyle(stArr[j], stArr[i]) and
           not wideArr[j]:
         inc j
-      let st = cells[i].style
+      let st = stArr[i]
       var bg = resolve(st.bgColor, def.bg)
       var fg = resolve(st.fgColor, def.fg)
       # GHOSTTY_STYLE_FLAG_INVERSE (bit 4): swap the effective colours.
@@ -1038,6 +1066,7 @@ proc openSettings(self: MainForm) =
     # The chrome follows the theme first (it repaints every form), then the
     # terminals pick up their new palette/fg/bg.
     applyAppTheme(appConfig.themeName)
+    setRules(appConfig.highlight)
     self.applyConfig()
     self.setStatus("Settings saved to " & configPath())
 
@@ -1132,6 +1161,7 @@ proc FormCreate(self: MainForm, sender: Control) =
   # Settings (config.nif) before the first terminal reads them.
   appConfig = loadConfig()
   applyAppTheme(appConfig.themeName)
+  setRules(appConfig.highlight)
   # The settings button: a panel pinned to the status bar's right corner.
   self.StatusBar1.simplePanel = false
   self.StatusBar1.sizeGrip = false

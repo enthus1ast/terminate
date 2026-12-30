@@ -30,6 +30,8 @@ type
     scrollSpeed*: int       ## scrollback lines per wheel notch (touchpads
       ## fire many small notches, so 1 can feel right where 3 used to)
     themeName*: string      ## "dark" or "light": app chrome + terminal palette
+    highlight*: seq[tuple[pattern, fg: string]] ## regex -> #rrggbb rules
+      ## recoloured at paint time (TODO/DOING/DONE and friends)
 
 const
   defaultFontSize* = 14
@@ -37,12 +39,17 @@ const
   defaultScrollbackLines* = 10_000
   defaultScrollSpeed* = 3
   defaultThemeName* = "dark"
+  defaultHighlightRules*: seq[tuple[pattern, fg: string]] = @[
+    (pattern: "TODO", fg: "#d75f5f"),   # soft red
+    (pattern: "DOING", fg: "#d7af5f"),  # soft amber
+    (pattern: "DONE", fg: "#5faf87")]   # soft green
 
 proc defaultConfig*(): Config =
   Config(fontSize: defaultFontSize, cursorBlink: defaultCursorBlink,
          scrollbackLines: defaultScrollbackLines,
          scrollSpeed: defaultScrollSpeed,
-         themeName: defaultThemeName)
+         themeName: defaultThemeName,
+         highlight: defaultHighlightRules)
 
 var appConfig* = defaultConfig()
   ## The live settings: loaded once at startup, replaced when the settings
@@ -113,6 +120,19 @@ proc loadConfig*(path = configPath()): Config =
       max(1, min(20, root.at(["scroll", "speed"]).num(result.scrollSpeed)))
     let theme = root.at(["theme", "name"]).str(result.themeName)
     result.themeName = if theme == "light": "light" else: "dark"
+    # (highlight (rule <pattern> <#rrggbb>) ...); no group means the defaults.
+    let hg = root.child("highlight")
+    if hg != nil:
+      result.highlight = @[]
+      for ch in hg.items:
+        if ch.kind != nkCompound or ch.tag != "rule": continue
+        var pat = ""; var col = ""
+        for v in ch.items:
+          if v.kind != nkStrLit: continue
+          if pat.len == 0: pat = v.strVal
+          elif col.len == 0: col = v.strVal
+        if pat.len > 0 and col.len > 0:
+          result.highlight.add (pattern: pat, fg: col)
   except CatchableError as e:
     # A broken settings file must not stop the app; keep the defaults.
     stderr.writeLine "terminate: ", path, ": ", e.msg, " (using defaults)"
@@ -133,7 +153,14 @@ proc saveConfig*(c: Config, path = configPath()): bool =
       (if c.cursorBlink: "true" else: "false") & "))\n"
     outp.add "  (scrollback\n    (lines " & $c.scrollbackLines & "))\n"
     outp.add "  (scroll\n    (speed " & $c.scrollSpeed & "))\n"
-    outp.add "  (theme\n    (name \"" & c.themeName & "\")))\n"
+    outp.add "  (theme\n    (name \"" & c.themeName & "\"))\n"
+    if c.highlight.len > 0:
+      outp.add "  (highlight#Regex patterns recoloured at paint time.#\n"
+      for (pat, col) in c.highlight:
+        outp.add "    (rule \"" & pat & "\" \"" & col & "\"))\n"
+      outp.add ")\n"
+    else:
+      outp.add ")\n"
     writeFile(path, outp)
     result = true
   except CatchableError as e:

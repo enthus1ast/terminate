@@ -30,6 +30,13 @@
       "nfm": "",
       "isForm": false,
       "formType": ""
+    },
+    {
+      "name": "highlights",
+      "nim": "highlights.nim",
+      "nfm": "",
+      "isForm": false,
+      "formType": ""
     }
   ],
   "fonts": [],
