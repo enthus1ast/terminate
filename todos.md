@@ -15,6 +15,8 @@
   the word under the pointer (gesture deep-press), single click clears
     DONE ctrl + shift + c  == COPY selection (plain text to the system clipboard)
     DONE ctrl + shift + v  == PASTE selection (clipboard text into the PTY)
+- DONE block (rectangular) selection with Ctrl+Shift+drag; the copied block
+  keeps its column alignment (libghostty-vt pads per line)
 - TODO triple-click selects the line (gesture supports it; needs click count 3)
 - TODO shift+arrows / shift+click extend the selection (gnome-terminal style)
 - DONE after copy say so in the status bar ("Copied N characters to the

@@ -110,6 +110,7 @@ type
     sel: GhosttySelection    # latest selection snapshot (kept for copying)
     hasSel: bool
     selDrag: bool        # dragging a text selection
+    selRect: bool        # the drag is a rectangular (block) selection
     onCopy*: proc(self: TermPane, n: int)  # owner notes the copy (status bar)
     ownerExit*: proc(self: TermPane)  # the shell died: owner closes the panel
 
@@ -666,6 +667,8 @@ proc newTermPane*(parent: Container = nil): TermPane =
       let word = self.selG.selectionGesture(
         self.term, selDeepPress, col, row, x, y)
       if word.ok: self.selApply(word.sel)
+    # Ctrl+Shift+drag selects the rectangle spanned by anchor and pointer.
+    self.selRect = ssCtrl in shift and ssShift in shift
     self.selDrag = true
 
   self.onMouseMove = proc(sender: Control, shift: ShiftState, x, y: float32) =
@@ -675,7 +678,8 @@ proc newTermPane*(parent: Container = nil): TermPane =
       let (col, row) = self.cellAt(x, y)
       let drag = self.selG.selectionGesture(
         self.term, selDrag, col, row, x, y,
-        cols = self.cols, cellW = self.cellW, screenH = self.height)
+        cols = self.cols, cellW = self.cellW, screenH = self.height,
+        rect = self.selRect)
       if drag.ok: self.selApply(drag.sel)
 
   self.onMouseUp = proc(sender: Control, button: MouseButton,
@@ -683,6 +687,7 @@ proc newTermPane*(parent: Container = nil): TermPane =
     self.sbDrag = false
     if self.selDrag:
       self.selDrag = false
+      self.selRect = false
       if self.selG != nil and self.term != nil and self.cols > 0:
         # Release ends the click sequence; outside the pane it records "no
         # cell" instead of clamping to an edge cell.

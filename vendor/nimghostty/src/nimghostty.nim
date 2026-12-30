@@ -543,11 +543,13 @@ proc selectionGesture*(sg: SelectionGesture, t: Terminal,
                        kind: SelectionKind,
                        x, y: int, px, py: float32,
                        cols = 0, cellW = 0.0'f32,
-                       screenH = 0.0'f32): tuple[ok: bool,
+                       screenH = 0.0'f32,
+                       rect = false): tuple[ok: bool,
                        sel: GhosttySelection] =
   ## Applies one gesture event and reports whether it produced a selection.
   ## For `selDrag`, `cols`, `cellW` and `screenH` describe the display
-  ## geometry (required by the library for drags).
+  ## geometry (required by the library for drags); `rect` selects the
+  ## rectangle spanned by anchor and pointer instead of a text selection.
   let ev = case kind
            of selPress: sg.evPress
            of selDrag: sg.evDrag
@@ -587,6 +589,12 @@ proc selectionGesture*(sg: SelectionGesture, t: Terminal,
       paddingLeft: 0, screenHeight: uint32(screenH))
     check ghostty_selection_gesture_event_set(ev,
       cint(selGestureOptGeometry), addr geo), "gesture_event_set(GEOMETRY)"
+  if kind == selDrag:
+    # The rectangle flag is drag-only (press/release reject it).
+    var isRect = rect
+    check ghostty_selection_gesture_event_set(ev,
+      cint(selGestureOptRectangle), addr isRect),
+      "gesture_event_set(RECTANGLE)"
   var sel: GhosttySelection
   let res = ghostty_selection_gesture_event(sg.g, t.h, ev, addr sel)
   if res == ghosttySuccess:
