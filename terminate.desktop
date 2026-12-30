@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Terminate
+Comment=Terminator-style terminal emulator
+Exec=/home/david/projects/terminate/terminate
+Icon=/home/david/projects/terminate/assets/terminate.png
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;emulator;ghostty;terminator;
