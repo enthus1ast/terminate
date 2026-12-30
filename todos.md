@@ -17,7 +17,44 @@
     DONE ctrl + shift + v  == PASTE selection (clipboard text into the PTY)
 - DONE block (rectangular) selection with Ctrl+Shift+drag; the copied block
   keeps its column alignment (libghostty-vt pads per line)
-- TODO triple-click selects the line (gesture supports it; needs click count 3)
+- TODO triple-click selects the line (libghostty-vt's gesture supports it:
+  default behaviours are {.cell, word, line.}, but nimvcl drops the click
+  count, so a third press is indistinguishable from a double — BLOCKED on
+  the nimvcl issue below; workaround after the fix: onMouseDown sees
+  ssTriple -> send a press gesture with LINE behaviour via the event's
+  BEHAVIORS option)
+
+  ----- copy-paste for a nimvcl incident report -----
+  Title: Mouse click count is dropped: a triple click is reported exactly
+  like a double click
+
+  nimvcl's mouse dispatch only distinguishes clicks 1 and 2 and discards
+  anything higher:
+
+  - nimvcl/core/input.nim line ~512 (design path):
+      if clicks == 2 and button == mbLeft: sh.incl ssDouble
+  - nimvcl/core/input.nim line ~533 (normal path):
+      let dbl = clicks == 2 and button == mbLeft
+
+  The SDL3 platform layer already delivers the real count in
+  PlatformMouseEvent.clicks (nimvcl/platform/events.nim, from
+  SDL_MOUSEBUTTONDOWN's click count), so clicks == 3 (triple click) and
+  more arrives at nimvcl and is then ignored. ShiftState (core/types.nim)
+  has ssDouble but no ssTriple, and the handler signature
+  onMouseDown(button, shift, x, y) carries no click count.
+
+  Use case: a terminal emulator wants xterm-style multi-click behaviour
+  (double click selects a word, triple click selects the whole line) using
+  libghostty-vt's selection gesture, whose behaviours are
+  {.cell, word, line.} per click count. Without the count, a triple click
+  can never select a line.
+
+  Proposed fix (any of):
+  1. Add `ssTriple` to ShiftState and set it when clicks >= 3 (mirrors the
+     existing ssDouble handling, minimal change).
+  2. Add the click count as a parameter to onMouseDown/doMouseDown
+     (cleaner, but touches every handler).
+  ----------------------------------------------------
 - TODO shift+arrows / shift+click extend the selection (gnome-terminal style)
 - DONE after copy say so in the status bar ("Copied N characters to the
   clipboard"; TermPane stays MainForm-agnostic via an onCopy hook)
