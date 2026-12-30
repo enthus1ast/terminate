@@ -94,12 +94,17 @@
   grouped as (font (size ..)) / (cursor (blink ..)) / (scrollback (lines
   ..)) so themes/hotkeys/profiles can be added as new groups later.
   Applied live to open terminals and at startup; Cancel discards
+- DONE Themes: dark (default) and light; the settings dialog switches both
+  the window chrome (nimvcl themeLight/themeDark) and the terminal
+  (fg/bg + a base16-light ANSI palette via GHOSTTY_TERMINAL_OPT_COLOR_
+  PALETTE, 256-ramp untouched), instantly and persisted as (theme (name
+  "dark")) in config.nif
+  TODO later: tinted-theming schemes (https://github.com/tinted-theming/
+  tinted-terminal) as (theme (name ...)) values
+- DONE Scroll speed configurable (Wheel speed in the settings dialog,
+  (scroll (speed N)) in config.nif, 1..20 lines per notch)
 - TODO Settings menu / more settings
-    - Themes + fast theme switching; MINIMUM: a light and a dark theme
-      (then tinted-theming schemes: https://github.com/tinted-theming/tinted-terminal)
     - Hotkeys (stored in config.nif)
-    - Scroll speed (too fast with touchpads; store wheel lines/notch in
-      config.nif, e.g. (scroll (speed 3)))
 - DONE close terminate when the last terminal is closed (closing a panel now
   also moves focus to a remaining one instead of losing it)
 - TODO create "omni bar" with all commands commands "ctrl + shift + p"
@@ -111,9 +116,10 @@
   its glyphs by the sub-pixel advance difference; now only the background
   FILL is split and each run's text is drawn once
 - TODO drag and drop files into the terminal adds the path to the file
-- TODO add a plugin mechanism, that allows for example to color TODO,DOING,DONE
-  (a regex -> fg/bg color rule applied to each rendered line; first use case:
-  highlight TODO/DOING/DONE markers in files edited in the terminal)
-- TODO make the scrolling speed configurable (its a little too fast with touchpad)
+- DONE TODO/DOING/DONE colouring via regex rules (highlights.nim): regex ->
+  #rrggbb, applied at paint time, rules from (highlight (rule ...)) in
+  config.nif, defaults TODO red / DOING amber / DONE green
+- TODO a general plugin mechanism (the regex colouring is built in now; a
+  real plugin API - e.g. for ctrl+click content handlers - is still open)
 - TODO (later) make a client server architecture and define a network protocol.
     We basically want tmux like functionallity but just with terminate 
