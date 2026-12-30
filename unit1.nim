@@ -150,11 +150,55 @@ proc scrolledBack*(self: TermPane): bool =
   ## True while the viewport is scrolled up into the scrollback.
   self.term != nil and not self.term.atBottom()
 
+proc findUrls*(text: string): seq[tuple[a, b: int]] =
+  ## Bare-URL detection for text the app echoed WITHOUT an OSC 8 link (e.g.
+  ## `echo https://example.com`): http:// or https:// up to the next
+  ## whitespace/control character (quotes, angle brackets and friends stop
+  ## it too), with trailing punctuation trimmed like terminator does.
+  const stops = {'"', '\'', '<', '>', '|', '\\', '^', '`', '{', '}'}
+  var i = 0
+  while i < text.len:
+    if (text[i] == 'h' or text[i] == 'H') and i + 7 <= text.len:
+      var k = i + 4
+      if k < text.len and (text[k] == 's' or text[k] == 'S'): inc k
+      if k + 2 < text.len and text[k] == ':' and text[k + 1] == '/' and
+          text[k + 2] == '/':
+        var j = k + 3
+        while j < text.len and text[j] > ' ' and text[j] notin stops: inc j
+        while j > k + 3 and text[j - 1] in {'.', ',', '!', '?', ':', ';',
+                                             ')', ']'}:
+          dec j
+        if j > k + 3:
+          result.add (i, j)
+          i = j
+          continue
+    inc i
+
 proc cellAt*(self: TermPane, x, y: float32): tuple[col, row: int] =
   ## Pane pixel position to the cell under it (viewport coordinates, clamped
   ## into the grid).
   (clamp(int(x / self.cellW), 0, self.cols - 1),
    clamp(int(y / self.cellH), 0, self.rows - 1))
+
+proc urlAtCell*(self: TermPane, col, row: int): string =
+  ## The bare (non-OSC 8) URL under viewport cell (col, row), "" when
+  ## there is none. Rebuilds the row's text from the last render state and
+  ## asks findUrls which match covers the cell.
+  if self.term == nil or col < 0 or col >= self.cols: return ""
+  for (y, cells) in self.rs.rows:
+    if y.int != row: continue
+    if col >= cells.len: return ""
+    var text = ""
+    var roff: seq[int] = @[]
+    for k in 0 ..< cells.len:
+      roff.add text.len
+      let t = cells[k].text
+      text.add(if t.len == 0: " " else: t)
+    let sc = roff[col]
+    for (a, b) in findUrls(text):
+      if a <= sc and sc < b: return text[a ..< b]
+    return ""
+  ""
 
 proc selApply(self: TermPane, sel: GhosttySelection) =
   ## Install a selection snapshot so the terminal marks the cells (and the
@@ -581,11 +625,13 @@ method paint(self: TermPane, c: Canvas) =
           c.fillRect(rectF(k.float32 * self.cellW, top, bw, self.cellH), bg)
         k = m
       var run = ""
+      var roff: seq[int] = @[] # run-char offset where each cell's text starts
       for k2 in i ..< j:
         # Blank cells carry an EMPTY text in libghostty-vt's render state,
         # not " ": concatenating them verbatim collapsed the run ("│" + 100
         # blanks + "│" drew both bars adjacent), so every blank cell has to
         # contribute its space to keep the run's glyphs on their columns.
+        roff.add run.len
         let t = cells[k2].text
         run.add(if t.len == 0: " " else: t)
       # GHOSTTY_STYLE_FLAG_INVISIBLE (bit 5): the cell paints its background
@@ -636,6 +682,17 @@ method paint(self: TermPane, c: Canvas) =
             k3 = m3
           else:
             inc k3
+        # Bare URLs the app echoed without OSC 8 get the same underline:
+        # map each match's character range back onto the run's cells.
+        let urls = findUrls(run)
+        if urls.len > 0:
+          for (a, b) in urls:
+            var ca = i
+            while ca + 1 < j and roff[ca + 1 - i] <= a: inc ca
+            var cb = i
+            while cb + 1 < j and roff[cb + 1 - i] <= b - 1: inc cb
+            c.fillRect(rectF(ca.float32 * self.cellW, top + self.cellH - 2,
+              (cb + 1 - ca).float32 * self.cellW, 1), fg)
       i = j
 
   # Cursor: a block (or bar/underline/hollow) drawn as an inverted cell in
@@ -820,7 +877,8 @@ proc newTermPane*(parent: Container = nil): TermPane =
     # Ctrl+click opens the OSC 8 hyperlink under the pointer (same rule as
     # terminator/gnome-terminal: it wins over the app and over selection).
     if ssCtrl in shift:
-      let uri = self.term.hyperlinkURI(col, row)
+      var uri = self.term.hyperlinkURI(col, row)
+      if uri.len == 0: uri = self.urlAtCell(col, row)
       if uri.len > 0:
         discard startProcess("xdg-open", args = [uri],
           options = {poUsePath, poDaemon})
@@ -862,9 +920,11 @@ proc newTermPane*(parent: Container = nil): TermPane =
       # (1003); otherwise the encoder produces nothing and we drop it.
       discard self.mouseSeq(mouseActionMotion, mouseButtonUnknown,
         modsOf(shift), x, y)
-      # Show the OSC 8 URI under the pointer in the owner's status bar.
+      # Show the URI under the pointer (OSC 8 or a bare URL) in the
+      # owner's status bar.
       let (col, row) = self.cellAt(x, y)
-      let uri = self.term.hyperlinkURI(col, row)
+      var uri = self.term.hyperlinkURI(col, row)
+      if uri.len == 0: uri = self.urlAtCell(col, row)
       if uri != self.hoverUri:
         self.hoverUri = uri
         if self.onHoverUri != nil: self.onHoverUri(self, uri)

@@ -16,6 +16,11 @@
 - DONE OSC 8 hyperlinks: underlined while painting, Ctrl+click opens them
   (xdg-open), hovering shows the URI in the status bar (cleared when the
   pointer leaves the link)
+- DONE bare URLs echoed WITHOUT OSC 8 (`echo https://example.com`) are
+  auto-detected the same way: underlined, Ctrl+click opens, hover shows the
+  URL in the status bar (findUrls: http(s):// up to whitespace/quotes,
+  trailing punctuation trimmed; click/hover resolve via the last render
+  state)
 - DONE wide glyphs (emoji, CJK, ...): two-column cells are painted as one
   grapheme centred over both columns and the spacer tail is skipped, so
   nothing drifts any more; colour emoji render through nimvcl's emoji module
