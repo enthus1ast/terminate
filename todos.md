@@ -88,10 +88,18 @@
   pane keeps its own behaviour (scrollbar drag, selection, wheel scrollback)
 - TODO ctrl + click on paths opens in default app? Create content handling plugins?
 - TODO ctrl + hover over paths eg on images shows a preview
-- TODO Settings menu
-    - Stored as nif files
-    - Themes + fast theme switching (default + solarized) (use theme library, so we get access to all common ones) https://github.com/tinted-theming/tinted-terminal https://github.com/tinted-theming/home https://github.com/tinted-theming/schemes
-    - Hotkeys
+- DONE Settings dialog (gear button, bottom-right of the status bar):
+  font size, cursor blink, scrollback lines; persisted as a NIF document
+  (~/.config/terminate/config.nif, parsed with openparser's NIF reader),
+  grouped as (font (size ..)) / (cursor (blink ..)) / (scrollback (lines
+  ..)) so themes/hotkeys/profiles can be added as new groups later.
+  Applied live to open terminals and at startup; Cancel discards
+- TODO Settings menu / more settings
+    - Themes + fast theme switching; MINIMUM: a light and a dark theme
+      (then tinted-theming schemes: https://github.com/tinted-theming/tinted-terminal)
+    - Hotkeys (stored in config.nif)
+    - Scroll speed (too fast with touchpads; store wheel lines/notch in
+      config.nif, e.g. (scroll (speed 3)))
 - DONE close terminate when the last terminal is closed (closing a panel now
   also moves focus to a remaining one instead of losing it)
 - TODO create "omni bar" with all commands commands "ctrl + shift + p"
@@ -103,7 +111,9 @@
   its glyphs by the sub-pixel advance difference; now only the background
   FILL is split and each run's text is drawn once
 - TODO drag and drop files into the terminal adds the path to the file
-- TODO add a plugin mechanism, that allows for example to color TODO,DOING,DONE 
+- TODO add a plugin mechanism, that allows for example to color TODO,DOING,DONE
+  (a regex -> fg/bg color rule applied to each rendered line; first use case:
+  highlight TODO/DOING/DONE markers in files edited in the terminal)
 - TODO make the scrolling speed configurable (its a little too fast with touchpad)
 - TODO (later) make a client server architecture and define a network protocol.
     We basically want tmux like functionallity but just with terminate 

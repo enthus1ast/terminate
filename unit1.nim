@@ -24,6 +24,8 @@ import nimvcl/controls/docking
 import nimvcl/controls/paintbox
 import nimvcl/controls/statusbar
 import nimghostty
+import config
+import settings
 {.pop.}
 
 # GhosttyKey values that collide with nimvcl's Key constants (keyHome, ...):
@@ -336,7 +338,7 @@ proc setFontSize*(self: TermPane, size: int) =
 
 proc zoomIn*(self: TermPane) = self.setFontSize(self.fontSize + 1)
 proc zoomOut*(self: TermPane) = self.setFontSize(self.fontSize - 1)
-proc zoomReset*(self: TermPane) = self.setFontSize(14)
+proc zoomReset*(self: TermPane) = self.setFontSize(defaultFontSize)
 
 proc syncWindowSize(self: TermPane) =
   when defined(posix):
@@ -384,13 +386,14 @@ proc panelOf*(self: TermPane): DockPanel =
 proc startShell*(self: TermPane) =
   ## Fork `$SHELL` in a PTY and wire its output into the terminal.
   self.term = newTerminal(DefaultCols, DefaultRows)
+  self.term.setScrollbackLines(appConfig.scrollbackLines)
   self.rs = newRenderState()
   self.enc = newKeyEncoder()
   self.selG = newSelectionGesture()
   self.menc = newMouseEncoder()
   self.cursorOn = true
   self.redraw = true
-  self.fontSize = 14
+  self.fontSize = appConfig.fontSize
   self.monoFamily = termMonoFamily()
   self.mono = font(self.monoFamily, self.fontSize.float32)
   self.monoBold = self.mono.bold()
@@ -443,7 +446,7 @@ proc startShell*(self: TermPane) =
       if self2.master < 0: return
       self2.cursorOn = not self2.cursorOn
       self2.invalidate()
-    self.blink.enabled = true
+    self.blink.enabled = appConfig.cursorBlink
 
 method paint(self: TermPane, c: Canvas) =
   if self.term == nil: return
@@ -978,6 +981,50 @@ proc newTermPane*(parent: Container = nil): TermPane =
 loadForm MainForm, "unit1.nif":
   var shellNo: int
   var panels: seq[DockPanel]
+  var Status1: StatusPanel     # the status text panel (left of the gear)
+  var gearPanel: StatusPanel   # the settings button, pinned to the bar's right
+  var settingsDlg: SettingsForm # the dialog, built once and reused
+
+proc syncStatusLayout(self: MainForm) =
+  ## Keep the gear panel pinned to the status bar's right edge: the status
+  ## text panel takes the remaining width (the gear panel is the last one and
+  ## so stretches; this sets where it starts).
+  if self.StatusBar1 == nil or self.Status1 == nil or self.gearPanel == nil:
+    return
+  self.Status1.width = max(60'f32, self.StatusBar1.width - self.gearPanel.width)
+
+proc setStatus(self: MainForm, text: string) =
+  if self.Status1 == nil: return
+  self.Status1.text = text
+  self.syncStatusLayout()
+
+method doResize(self: MainForm) =
+  procCall Control(self).doResize()
+  self.syncStatusLayout()
+
+proc applyConfig(self: MainForm) =
+  ## Push the saved settings into the open terminals (new ones read
+  ## `appConfig` when they start).
+  for p in self.panels:
+    if p.content of TermPane:
+      let tp = TermPane(p.content)
+      tp.setFontSize(appConfig.fontSize)
+      tp.term.setScrollbackLines(appConfig.scrollbackLines)
+      if tp.blink != nil: tp.blink.enabled = appConfig.cursorBlink
+      tp.cursorOn = true
+      tp.invalidate()
+
+proc openSettings(self: MainForm) =
+  ## The gear button in the status bar: change, save and apply the settings.
+  # One dialog instance, reused: a closed form only hides, so creating a
+  # new one per click would leak its window.
+  if self.settingsDlg == nil: self.settingsDlg = newSettingsForm()
+  self.settingsDlg.loadFrom(appConfig)
+  if self.settingsDlg.showModal() == mrOk:
+    appConfig = self.settingsDlg.collect()
+    discard saveConfig(appConfig)
+    self.applyConfig()
+    self.setStatus("Settings saved to " & configPath())
 
 proc refreshCaret(self: MainForm) =
   ## The focused pane's caret blinks; every other pane's stays solid.
@@ -1010,13 +1057,12 @@ proc closePanel(self: MainForm, panel: DockPanel) =
 
 proc copyNote(self: MainForm, p: TermPane, n: int) =
   ## Confirm a copy in the status bar (copying is otherwise invisible).
-  self.StatusBar1.simpleText = "Copied " & $n &
-    (if n == 1: " character" else: " characters") &
-    " to the clipboard"
+  self.setStatus("Copied " & $n &
+    (if n == 1: " character" else: " characters") & " to the clipboard")
 
 proc linkNote(self: MainForm, p: TermPane, uri: string) =
   ## Show (or clear) the hovered OSC 8 hyperlink in the status bar.
-  self.StatusBar1.simpleText = uri
+  self.setStatus(uri)
 
 proc newShellPane(self: MainForm, site: DockSite): TermPane =
   ## A new terminal panel, docked as a tab of the site's first group.
@@ -1068,6 +1114,17 @@ proc FormCreate(self: MainForm, sender: Control) =
   # the focused terminal swallows every key into the PTY, so let the form
   # preview key events first.
   self.keyPreview = true
+  # Settings (config.nif) before the first terminal reads them.
+  appConfig = loadConfig()
+  # The settings button: a panel pinned to the status bar's right corner.
+  self.StatusBar1.simplePanel = false
+  self.StatusBar1.sizeGrip = false
+  self.Status1 = self.StatusBar1.addPanel("", 600)
+  self.gearPanel = self.StatusBar1.addPanel("⚙", 36)
+  self.StatusBar1.onPanelClick = proc(sb: StatusBar, p: StatusPanel) =
+    if p == self.gearPanel: self.openSettings()
+  self.setStatus(self.Shell1.caption)
+  self.syncStatusLayout()
   # The panel the form file declares; give it a shell.
   let pane = newTermPane()
   self.Shell1.content = pane
@@ -1082,7 +1139,7 @@ proc FormCreate(self: MainForm, sender: Control) =
   inc self.shellNo
 
   self.Dock1.onActivate = proc(site: DockSite, panel: DockPanel) =
-    self.StatusBar1.simpleText = panel.caption
+    self.setStatus(panel.caption)
     self.refreshCaret()
 
   self.Dock1.onClose = proc(site: DockSite, panel: DockPanel,

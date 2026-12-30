@@ -1,0 +1,60 @@
+(.nif27)
+(form :SettingsForm Form#Preferences, opened by the gear in the status bar#
+  (width 400)
+  (height 252)
+  (caption "Settings")
+  (borderStyle bsSingle)
+  (position poMainFormCenter)
+  (object :titleLabel Label
+    (left 24)
+    (top 16)
+    (caption "Preferences")
+    (font
+      (size 15)
+      (style (set fsBold))))
+  (object :fontLabel Label
+    (left 24)
+    (top 58)
+    (caption "Font size")
+    (focusControl fontSizeEdit))
+  (object :fontSizeEdit SpinEdit
+    (left 160)
+    (top 54)
+    (width 72)
+    (minValue 8)
+    (maxValue 48))
+  (object :blinkCheck CheckBox
+    (left 24)
+    (top 96)
+    (caption "Blinking cursor"))
+  (object :sbLabel Label
+    (left 24)
+    (top 134)
+    (caption "Scrollback lines")
+    (focusControl scrollbackEdit))
+  (object :scrollbackEdit SpinEdit
+    (left 160)
+    (top 130)
+    (width 96)
+    (minValue 1000)
+    (maxValue 1000000)
+    (increment 1000))
+  (object :noteLabel Label
+    (left 24)
+    (top 168)
+    (width 360)
+    (caption "Applies to open terminals; saved to config.nif."))
+  (object :okButton Button
+    (left 200)
+    (top 204)
+    (width 84)
+    (caption "OK")
+    (isDefault (true))
+    (onClick okClick))
+  (object :cancelButton Button
+    (left 292)
+    (top 204)
+    (width 84)
+    (caption "Cancel")
+    (isCancel (true))
+    (onClick cancelClick)))

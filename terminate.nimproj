@@ -9,6 +9,20 @@
       "nfm": "unit1.nif",
       "isForm": true,
       "formType": "MainForm"
+    },
+    {
+      "name": "config",
+      "nim": "config.nim",
+      "nfm": "",
+      "isForm": false,
+      "formType": ""
+    },
+    {
+      "name": "settings",
+      "nim": "settings.nim",
+      "nfm": "settings.nif",
+      "isForm": false,
+      "formType": ""
     }
   ],
   "fonts": [],

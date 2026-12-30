@@ -130,6 +130,14 @@ proc newTerminal*(cols = 80, rows = 24): Terminal =
   new result
   result.h = h
 
+proc setScrollbackLines*(t: Terminal, lines: int) =
+  ## Scrollback history limit, in lines. `newTerminal` raises the byte cap to
+  ## 1 GiB, so the line limit is the only one that prunes; changing it later
+  ## is safe (the next prune pass applies the new limit).
+  var maxLines = lines.csize_t
+  check ghostty_terminal_set(t.h, terminalOptScrollbackMaxLines,
+    addr maxLines), "ghostty_terminal_set(SCROLLBACK_MAX_LINES)"
+
 proc handle*(t: Terminal): GhosttyTerminal = t.h
 ## The raw C handle, for `capi` calls this wrapper does not cover.
 
