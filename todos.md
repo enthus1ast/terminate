@@ -59,7 +59,10 @@
 - DONE after copy say so in the status bar ("Copied N characters to the
   clipboard"; TermPane stays MainForm-agnostic via an onCopy hook)
 
-- TODO Mouse clicks etc mouse in general
+- DONE Mouse support: pane events are forwarded to apps with mouse tracking
+  (libghostty-vt's mouse encoder, refreshed from the terminal per event) —
+  htop clicks/wheel/sorting work, vim/less will too; without tracking the
+  pane keeps its own behaviour (scrollbar drag, selection, wheel scrollback)
 - TODO ctrl + click on paths opens in default app? Create content handling plugins?
 - TODO ctrl + hover over paths eg on images shows a preview
 - TODO Settings menu
@@ -72,3 +75,7 @@
 - TODO make a "minimap" scroll bar
 - TODO ctrl up down left right should directly activate the given terminal, currently it just activate the tab
 - DONE ctrl + scroll should zoom (per terminal, like Ctrl+= / Ctrl+-)
+- DONE on selection the characters "wiggle" (rounding): painting split the
+  text runs at the selection boundaries, so a re-anchored fragment shifted
+  its glyphs by the sub-pixel advance difference; now only the background
+  FILL is split and each run's text is drawn once

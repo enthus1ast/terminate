@@ -603,3 +603,86 @@ proc selectionGesture*(sg: SelectionGesture, t: Terminal,
     result = (ok: false, sel: sel)
   else:
     check(res, "ghostty_selection_gesture_event")
+
+# ------------------------------------------------------------- mouse forward
+
+type
+  MouseEncoderObj = object of RootObj
+    e*: GhosttyMouseEncoder
+    ev*: GhosttyMouseEvent
+  MouseEncoder* = ref MouseEncoderObj
+
+proc `=destroy`(me: var MouseEncoderObj) =
+  # Safety net; freeMouseEncoder normally runs first while the terminal
+  # lives. Freeing a NULL handle is safe, so the fields being nil is fine.
+  if me.ev != nil:
+    ghostty_mouse_event_free(me.ev)
+    me.ev = nil
+  if me.e != nil:
+    ghostty_mouse_encoder_free(me.e)
+    me.e = nil
+
+proc newMouseEncoder*(): MouseEncoder =
+  new result
+  check ghostty_mouse_event_new(nil, addr result.ev), "mouse_event_new"
+  check ghostty_mouse_encoder_new(nil, addr result.e), "mouse_encoder_new"
+
+proc freeMouseEncoder*(me: MouseEncoder) =
+  ## Release the C handles. Safe when the fields were never initialised.
+  if me == nil: return
+  if me.ev != nil:
+    ghostty_mouse_event_free(me.ev)
+    me.ev = nil
+  if me.e != nil:
+    ghostty_mouse_encoder_free(me.e)
+    me.e = nil
+
+proc mouseToPty*(t: Terminal, me: MouseEncoder, action: GhosttyMouseAction,
+    button: GhosttyMouseButton, mods: uint16, x, y: float32,
+    screenW, screenH, cellW, cellH: float32,
+    trackLastCell = false): string =
+  ## Encode one pane mouse event into the escape sequence the shell's mouse
+  ## protocol wants. Returns "" when the running app has no mouse tracking
+  ## enabled (or the event is suppressed, e.g. a motion repeat in normal
+  ## mode), so the caller can fall back to its own mouse behaviour.
+  ## Note: the tracking mode is refreshed from the terminal on every call
+  ## (the app may enable/disable it at any time), which also resets the
+  ## encoder's motion dedup state, so `trackLastCell` is off by default.
+  check ghostty_mouse_encoder_set_from_terminal(me.e, t.h),
+    "mouse_encoder_set_from_terminal"
+  var size = GhosttyMouseEncoderSize()
+  size.size = sizeof(GhosttyMouseEncoderSize).csize_t
+  size.screenWidth = uint32(max(1.0'f32, screenW))
+  size.screenHeight = uint32(max(1.0'f32, screenH))
+  size.cellWidth = uint32(max(1.0'f32, cellW))
+  size.cellHeight = uint32(max(1.0'f32, cellH))
+  size.paddingLeft = 0
+  check ghostty_mouse_encoder_set(me.e, mouseEncoderOptSize, addr size),
+    "mouse_encoder_set(SIZE)"
+  var track = trackLastCell
+  check ghostty_mouse_encoder_set(me.e, mouseEncoderOptTrackLastCell,
+    addr track), "mouse_encoder_set(TRACK_LAST_CELL)"
+  var anyDown = action == mouseActionPress
+  check ghostty_mouse_encoder_set(me.e, mouseEncoderOptAnyButtonPressed,
+    addr anyDown), "mouse_encoder_set(ANY_BUTTON_PRESSED)"
+
+  check ghostty_mouse_event_set_action(me.ev, action), "mouse_set_action"
+  if button != mouseButtonUnknown:
+    check ghostty_mouse_event_set_button(me.ev, button), "mouse_set_button"
+  else:
+    # Bare motion (hover): the event handle is reused, so a button left
+    # over from an earlier press would otherwise ride along.
+    check ghostty_mouse_event_clear_button(me.ev), "mouse_clear_button"
+  check ghostty_mouse_event_set_mods(me.ev, mods), "mouse_set_mods"
+  var pos = GhosttyMousePosition(x: cfloat(x), y: cfloat(y))
+  check ghostty_mouse_event_set_position(me.ev, pos),
+    "mouse_set_position"
+
+  var buf = newString(128)
+  var written = 0.csize_t
+  let res = ghostty_mouse_encoder_encode(me.e, me.ev, addr buf[0],
+    buf.len.csize_t, addr written)
+  if res != ghosttySuccess:
+    raise newException(GhosttyError,
+      "mouse_encoder_encode failed with code " & $res)
+  result = buf[0 ..< written.int]

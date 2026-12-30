@@ -609,3 +609,98 @@ proc ghostty_selection_gesture_get*(
     terminal: GhosttyTerminal,
     data: cint,
     value: pointer): GhosttyResult {.importc.}
+
+# ------------------------------------------------------------- mouse events
+# ghostty/vt/mouse/event.h and mouse/encoder.h: forward pane mouse events
+# to the shell when the running app enabled mouse tracking.
+
+type
+  GhosttyMouseAction* {.size: sizeof(cint).} = enum
+    mouseActionPress = 0
+    mouseActionRelease = 1
+    mouseActionMotion = 2
+
+  GhosttyMouseButton* {.size: sizeof(cint).} = enum
+    mouseButtonUnknown = 0
+    mouseButtonLeft = 1
+    mouseButtonRight = 2
+    mouseButtonMiddle = 3
+    mouseButtonFour = 4   # wheel up in the apps' convention
+    mouseButtonFive = 5   # wheel down
+    mouseButtonSix = 6
+    mouseButtonSeven = 7
+    mouseButtonEight = 8
+
+  # ghostty/vt/mouse/event.h: surface-space position in pixels.
+  GhosttyMousePosition* {.bycopy.} = object
+    x*: cfloat
+    y*: cfloat
+
+  # Opaque C handles, same incompleteStruct pattern as the other handles.
+  GhosttyMouseEventImpl {.incompleteStruct.} = object
+  GhosttyMouseEvent* = ptr GhosttyMouseEventImpl
+
+  GhosttyMouseEncoderImpl {.incompleteStruct.} = object
+  GhosttyMouseEncoder* = ptr GhosttyMouseEncoderImpl
+
+  # ghostty/vt/mouse/encoder.h: tracking modes the encoder can emit.
+  GhosttyMouseTrackingMode* {.size: sizeof(cint).} = enum
+    mouseTrackingNone = 0
+    mouseTrackingX10 = 1
+    mouseTrackingNormal = 2
+    mouseTrackingButton = 3
+    mouseTrackingAny = 4
+
+  # ghostty/vt/mouse/encoder.h: sized struct; set size before OPT_SIZE.
+  GhosttyMouseEncoderSize* {.bycopy.} = object
+    size*: csize_t
+    screenWidth*: uint32   ## C: screen_width, full width in pixels
+    screenHeight*: uint32  ## C: screen_height
+    cellWidth*: uint32     ## C: cell_width, must be non-zero
+    cellHeight*: uint32    ## C: cell_height, must be non-zero
+    paddingTop*: uint32    ## C: padding_top
+    paddingBottom*: uint32 ## C: padding_bottom
+    paddingRight*: uint32  ## C: padding_right
+    paddingLeft*: uint32   ## C: padding_left
+
+  GhosttyMouseEncoderOption* {.size: sizeof(cint).} = enum
+    mouseEncoderOptEvent = 1   ## GhosttyMouseTrackingMode*
+    mouseEncoderOptFormat = 2  ## GhosttyMouseFormat* (X10=0..SGR_PIXELS=4)
+    mouseEncoderOptSize = 3    ## GhosttyMouseEncoderSize*
+    mouseEncoderOptAnyButtonPressed = 4 ## bool*
+    mouseEncoderOptTrackLastCell = 5    ## bool*
+
+proc ghostty_mouse_event_new*(allocator: pointer,
+    event: ptr GhosttyMouseEvent): GhosttyResult {.
+    importc: "ghostty_mouse_event_new".}
+proc ghostty_mouse_event_free*(event: GhosttyMouseEvent) {.
+    importc: "ghostty_mouse_event_free".}
+proc ghostty_mouse_event_set_action*(event: GhosttyMouseEvent,
+    action: GhosttyMouseAction): GhosttyResult {.
+    importc: "ghostty_mouse_event_set_action".}
+proc ghostty_mouse_event_set_button*(event: GhosttyMouseEvent,
+    button: GhosttyMouseButton): GhosttyResult {.
+    importc: "ghostty_mouse_event_set_button".}
+proc ghostty_mouse_event_set_mods*(event: GhosttyMouseEvent,
+    mods: uint16): GhosttyResult {.importc: "ghostty_mouse_event_set_mods".}
+proc ghostty_mouse_event_set_position*(event: GhosttyMouseEvent,
+    pos: GhosttyMousePosition): GhosttyResult {.
+    importc: "ghostty_mouse_event_set_position".}
+
+proc ghostty_mouse_encoder_new*(allocator: pointer,
+    encoder: ptr GhosttyMouseEncoder): GhosttyResult {.
+    importc: "ghostty_mouse_encoder_new".}
+proc ghostty_mouse_encoder_free*(encoder: GhosttyMouseEncoder) {.
+    importc: "ghostty_mouse_encoder_free".}
+proc ghostty_mouse_encoder_set*(encoder: GhosttyMouseEncoder,
+    option: GhosttyMouseEncoderOption, value: pointer): GhosttyResult {.
+    importc: "ghostty_mouse_encoder_set".}
+proc ghostty_mouse_encoder_set_from_terminal*(encoder: GhosttyMouseEncoder,
+    terminal: GhosttyTerminal): GhosttyResult {.
+    importc: "ghostty_mouse_encoder_set_from_terminal".}
+proc ghostty_mouse_encoder_encode*(encoder: GhosttyMouseEncoder,
+    event: GhosttyMouseEvent, buf: pointer, bufLen: csize_t,
+    outWritten: ptr csize_t): GhosttyResult {.
+    importc: "ghostty_mouse_encoder_encode".}
+proc ghostty_mouse_event_clear_button*(event: GhosttyMouseEvent): GhosttyResult {.
+    importc: "ghostty_mouse_event_clear_button".}

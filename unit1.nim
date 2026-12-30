@@ -111,6 +111,9 @@ type
     hasSel: bool
     selDrag: bool        # dragging a text selection
     selRect: bool        # the drag is a rectangular (block) selection
+    menc: MouseEncoder   # encodes pane mouse events for apps with tracking
+    mBtnDown: bool       # a button was forwarded to the app on this press
+    mBtn: GhosttyMouseButton  # which button is held while forwarding motion
     onCopy*: proc(self: TermPane, n: int)  # owner notes the copy (status bar)
     ownerExit*: proc(self: TermPane)  # the shell died: owner closes the panel
 
@@ -310,6 +313,9 @@ proc shutdown*(self: TermPane) =
     # owns are released against the terminal.
     freeSelectionGesture(self.selG, self.term)
     self.selG = nil
+  if self.menc != nil:
+    freeMouseEncoder(self.menc)
+    self.menc = nil
   self.hasSel = false
   if self.master >= 0:
     discard closeFd(self.master)
@@ -330,6 +336,7 @@ proc startShell*(self: TermPane) =
   self.rs = newRenderState()
   self.enc = newKeyEncoder()
   self.selG = newSelectionGesture()
+  self.menc = newMouseEncoder()
   self.cursorOn = true
   self.redraw = true
   self.fontSize = 14
@@ -479,26 +486,36 @@ method paint(self: TermPane, c: Canvas) =
     var i = 0
     while i < cells.len:
       var j = i + 1
-      while j < cells.len and sameStyle(cells[j].style, cells[i].style) and
-          inSel(j) == inSel(i):
+      while j < cells.len and sameStyle(cells[j].style, cells[i].style):
         inc j
       let st = cells[i].style
       let bg = resolve(st.bgColor, def.bg)
       let fg = resolve(st.fgColor, def.fg)
       let x = i.float32 * self.cellW
-      let w = (j - i).float32 * self.cellW
-      if inSel(i):
-        # Selected: the highlight replaces the cell background.
-        c.fillRect(rectF(x, top, w, self.cellH), selBg)
-      elif not (bg.r == def.bg.r and bg.g == def.bg.g and bg.b == def.bg.b):
-        c.fillRect(rectF(x, top, w, self.cellH), bg)
+      # Background fill: the run is split into segments at the selection's
+      # range boundaries so selected cells get the highlight. Only the FILL
+      # is split — the text below is drawn once per whole run, because
+      # re-anchoring a run fragment at a cell boundary would shift its
+      # glyphs by the sub-pixel advance difference (the "wiggle" seen while
+      # dragging a selection).
+      var k = i
+      while k < j:
+        var m = k + 1
+        while m < j and inSel(m) == inSel(k): inc m
+        let bw = (m - k).float32 * self.cellW
+        if inSel(k):
+          c.fillRect(rectF(k.float32 * self.cellW, top, bw, self.cellH),
+            selBg)
+        elif not (bg.r == def.bg.r and bg.g == def.bg.g and bg.b == def.bg.b):
+          c.fillRect(rectF(k.float32 * self.cellW, top, bw, self.cellH), bg)
+        k = m
       var run = ""
-      for k in i ..< j:
+      for k2 in i ..< j:
         # Blank cells carry an EMPTY text in libghostty-vt's render state,
         # not " ": concatenating them verbatim collapsed the run ("│" + 100
         # blanks + "│" drew both bars adjacent), so every blank cell has to
         # contribute its space to keep the run's glyphs on their columns.
-        let t = cells[k].text
+        let t = cells[k2].text
         run.add(if t.len == 0: " " else: t)
       if run.len > 0:
         # GHOSTTY_STYLE_FLAG_BOLD (bit 0): draw the run with a bold face.
@@ -644,12 +661,43 @@ proc newTermPane*(parent: Container = nil): TermPane =
       clamp((y - th / 2) / (track - th), 0, 1) else: 0'f32
     self.sbSetOffset(int(frac * (sTotal - sLen).float32))
 
+  # Map a nimvcl mouse button to the ghostty protocol button.
+  proc gbtn(button: MouseButton): GhosttyMouseButton =
+    case button
+    of mbLeft: mouseButtonLeft
+    of mbRight: mouseButtonRight
+    of mbMiddle: mouseButtonMiddle
+    else: mouseButtonUnknown
+
+  # Forward one mouse event to the shell when the running app has mouse
+  # tracking enabled; true when the app consumed it (a sequence was
+  # produced). The terminal's tracking mode is refreshed per event, so an
+  # app toggling it mid-drag is followed correctly.
+  proc mouseSeq(self: TermPane, action: GhosttyMouseAction,
+      button: GhosttyMouseButton, mods: uint16,
+      x, y: float32): bool =
+    if self.menc == nil or self.term == nil or self.cols <= 0 or
+        self.cellW <= 0:
+      return false
+    let s = mouseToPty(self.term, self.menc, action, button, mods, x, y,
+      self.width, self.height, self.cellW, self.cellH)
+    if s.len == 0: return false
+    self.sendToPty(s)
+    return true
+
   self.onMouseDown = proc(sender: Control, button: MouseButton,
                           shift: ShiftState, x, y: float32) =
-    # Grabbing the scrollbar (its 10px strip on the right) starts a drag;
-    # anywhere else a left press starts a text-selection gesture. The press
-    # also starts the pointer capture, so moves keep arriving.
-    if self.term == nil or button != mbLeft: return
+    # Apps with mouse tracking (htop, vim, less ...) get every press first;
+    # only when nothing consumes it do the pane's own mouse behaviours
+    # (scrollbar drag, text selection) apply. The press also starts the
+    # pointer capture, so moves keep arriving.
+    if self.term == nil: return
+    if button != mbLeft and self.mouseSeq(
+        mouseActionPress, gbtn(button), modsOf(shift), x, y):
+      self.mBtnDown = true
+      self.mBtn = gbtn(button)
+      return
+    if button != mbLeft: return
     if x >= self.width - SbarW:
       let (sTotal, _, sLen) = self.term.scrollbar
       if sTotal > sLen:
@@ -660,6 +708,13 @@ proc newTermPane*(parent: Container = nil): TermPane =
     # A plain click clears the previous selection; a double-click selects
     # the word under the pointer (the gesture's deep-press behavior).
     let (col, row) = self.cellAt(x, y)
+    # Left press: mouse-tracking apps take it before selection starts.
+    if self.mouseSeq(mouseActionPress, mouseButtonLeft, modsOf(shift),
+        x, y):
+      self.mBtnDown = true
+      self.mBtn = mouseButtonLeft
+      self.clearSel()
+      return
     self.clearSel()
     let press = self.selG.selectionGesture(self.term, selPress, col, row, x, y)
     if press.ok: self.selApply(press.sel)
@@ -674,6 +729,10 @@ proc newTermPane*(parent: Container = nil): TermPane =
   self.onMouseMove = proc(sender: Control, shift: ShiftState, x, y: float32) =
     if self.sbDrag:
       self.sbDragTo(y)
+    elif self.mBtnDown:
+      # A button we forwarded is held: keep reporting the drag to the app
+      # (this is how htop/vim track drags) instead of selecting text.
+      discard self.mouseSeq(mouseActionMotion, self.mBtn, modsOf(shift), x, y)
     elif self.selDrag and self.selG != nil and self.cols > 0:
       let (col, row) = self.cellAt(x, y)
       let drag = self.selG.selectionGesture(
@@ -681,10 +740,20 @@ proc newTermPane*(parent: Container = nil): TermPane =
         cols = self.cols, cellW = self.cellW, screenH = self.height,
         rect = self.selRect)
       if drag.ok: self.selApply(drag.sel)
+    elif not self.mBtnDown:
+      # Hover motion: forwarded only when the app tracks any-event mode
+      # (1003); otherwise the encoder produces nothing and we drop it.
+      discard self.mouseSeq(mouseActionMotion, mouseButtonUnknown,
+        modsOf(shift), x, y)
 
   self.onMouseUp = proc(sender: Control, button: MouseButton,
                         shift: ShiftState, x, y: float32) =
     self.sbDrag = false
+    if self.mBtnDown:
+      self.mBtnDown = false
+      discard self.mouseSeq(mouseActionRelease, self.mBtn, modsOf(shift), x, y)
+      self.mBtn = mouseButtonUnknown
+      return
     if self.selDrag:
       self.selDrag = false
       self.selRect = false
@@ -704,7 +773,14 @@ proc newTermPane*(parent: Container = nil): TermPane =
     if ssCtrl in shift:
       if dy > 0: self.zoomIn() else: self.zoomOut()
       return
-    self.scrollBy(int(-dy * 3.0))
+    # Wheel towards the user (dy > 0) scrolls back into the history unless
+    # the app tracks the wheel (htop etc. get press+release per notch).
+    let wb = (if dy > 0: mouseButtonFour else: mouseButtonFive)
+    let down = self.mouseSeq(mouseActionPress, wb, modsOf(shift), x = 0, y = 0)
+    discard self.mouseSeq(mouseActionRelease, wb, modsOf(shift), x = 0, y = 0)
+    if not down:
+      # No wheel tracking: three lines of scrollback per notch.
+      self.scrollBy(int(-dy * 3.0))
 
 # ------------------------------------------------------------------ MainForm
 
