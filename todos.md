@@ -17,7 +17,8 @@
     DONE ctrl + shift + v  == PASTE selection (clipboard text into the PTY)
 - TODO triple-click selects the line (gesture supports it; needs click count 3)
 - TODO shift+arrows / shift+click extend the selection (gnome-terminal style)
-- TODO after copy say so in the status bar 
+- DONE after copy say so in the status bar ("Copied N characters to the
+  clipboard"; TermPane stays MainForm-agnostic via an onCopy hook)
 
 - TODO Mouse clicks etc mouse in general
 - TODO ctrl + click on paths opens in default app? Create content handling plugins?

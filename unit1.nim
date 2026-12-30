@@ -110,6 +110,7 @@ type
     sel: GhosttySelection    # latest selection snapshot (kept for copying)
     hasSel: bool
     selDrag: bool        # dragging a text selection
+    onCopy*: proc(self: TermPane, n: int)  # owner notes the copy (status bar)
     ownerExit*: proc(self: TermPane)  # the shell died: owner closes the panel
 
 method canFocus*(p: TermPane): bool = p.isVisible and p.isEnabled
@@ -163,9 +164,15 @@ proc clearSel(self: TermPane) =
   self.invalidate()
 
 proc copySel*(self: TermPane) =
-  ## Selection to the system clipboard as plain text.
+  ## Selection to the system clipboard as plain text, with a note in the
+  ## status bar (the copy is otherwise invisible feedback).
   if self.hasSel and self.term != nil:
-    Application.clipboard = self.term.selectionText(addr self.sel)
+    let text = self.term.selectionText(addr self.sel)
+    Application.clipboard = text
+    # The owner (a MainForm, wired at pane creation) shows the confirmation;
+    # TermPane must not reference MainForm, which is declared later.
+    if self.onCopy != nil:
+      self.onCopy(self, text.len)
 
 const SbarW* = 10'f32  # scrollbar width in px (hit area and drawing)
 
@@ -729,12 +736,19 @@ proc closePanel(self: MainForm, panel: DockPanel) =
   self.refreshCaret()
   self.maybeQuitLast()
 
+proc copyNote(self: MainForm, p: TermPane, n: int) =
+  ## Confirm a copy in the status bar (copying is otherwise invisible).
+  self.StatusBar1.simpleText = "Copied " & $n &
+    (if n == 1: " character" else: " characters") &
+    " to the clipboard"
+
 proc newShellPane(self: MainForm, site: DockSite): TermPane =
   ## A new terminal panel, docked as a tab of the site's first group.
   inc self.shellNo
   let panel = newDockPanel(site, "shell" & $self.shellNo)
   let pane = newTermPane()
   panel.content = pane
+  pane.onCopy = proc(p: TermPane, n: int) = self.copyNote(p, n)
   pane.ownerExit = proc(p: TermPane) =
     let pn = p.panelOf()
     if pn != nil: self.closePanel(pn)
@@ -780,6 +794,7 @@ proc FormCreate(self: MainForm, sender: Control) =
   # The panel the form file declares; give it a shell.
   let pane = newTermPane()
   self.Shell1.content = pane
+  pane.onCopy = proc(p: TermPane, n: int) = self.copyNote(p, n)
   pane.ownerExit = proc(p: TermPane) =
     let pn = p.panelOf()
     if pn != nil: self.closePanel(pn)
