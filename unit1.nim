@@ -105,6 +105,8 @@ type
     winRows: int
     childPid: cint      # child behind the PTY, for SIGWINCH on resize
     exited: bool
+    sbDrag: bool        # dragging the scrollbar thumb
+    ownerExit*: proc(self: TermPane)  # the shell died: owner closes the panel
 
 method canFocus*(p: TermPane): bool = p.isVisible and p.isEnabled
 
@@ -133,6 +135,26 @@ proc sendToPty*(self: TermPane, s: string) =
 proc scrolledBack*(self: TermPane): bool =
   ## True while the viewport is scrolled up into the scrollback.
   self.term != nil and not self.term.atBottom()
+
+const SbarW* = 10'f32  # scrollbar width in px (hit area and drawing)
+
+proc sbThumb*(self: TermPane, total, offset, len: int):
+              tuple[h, y: float32] =
+  ## Thumb height/position for the scrollbar; shared by the painter and the
+  ## drag handler so clicking maps back to the same rows.
+  let track = self.height
+  let th = max(24'f32, track * len.float32 / total.float32)
+  let maxOff = (if total > len: total - len else: 0)
+  let ty = if maxOff > 0:
+    (track - th) * offset.float32 / maxOff.float32 else: 0'f32
+  (th, ty)
+
+proc sbSetOffset*(self: TermPane, offset: int) =
+  ## Jump the viewport to an absolute scrollback row (the scrollbar's unit).
+  if self.term == nil: return
+  self.term.scrollViewport(scrollViewportRow, row = max(0, offset))
+  self.redraw = true
+  self.invalidate()
 
 proc scrollBy*(self: TermPane, rows: int) =
   ## Scroll the scrollback viewport by `rows` (negative = back into the
@@ -297,13 +319,18 @@ proc startShell*(self: TermPane) =
       let n = readFd(self2.master, addr buf[0], buf.len.csize_t)
       if n <= 0:
         # Shell exited: ask the owner (the form) to close the panel.
-        self2.shutdown()
-        let panel = self2.panelOf()
-        if panel != nil: discard panel.close()
+        if self2.ownerExit != nil:
+          self2.ownerExit(self2)
+        else:
+          self2.shutdown()
+          let panel = self2.panelOf()
+          if panel != nil: discard panel.close()
       else:
         self2.term.write(buf.toOpenArray(0, n - 1))
         self2.redraw = true
         self2.invalidate())
+    # The owner wires ownerExit so a dead shell removes its panel through the
+    # same path as Ctrl+W (close + removePanel), instead of merely detaching.
 
     self.blink = newTimer(self, 500)
     self.blink.onTimer = proc(t: Timer) =
@@ -460,6 +487,17 @@ method paint(self: TermPane, c: Canvas) =
                      rgb(def.bg.r.int, def.bg.g.int, def.bg.b.int),
                      taLeft, vaCenter, wrap = false, ellipsis = false)
 
+  # Scrollbar: visible position in the scrollback while there is history.
+  if self.term != nil and self.master >= 0:
+    let (sTotal, sOff, sLen) = self.term.scrollbar
+    if sTotal > sLen:
+      let (th, ty) = self.sbThumb(sTotal, sOff, sLen)
+      c.fillRect(rectF(self.width - SbarW, 0, SbarW, self.height),
+                 rgb(16, 18, 20))  # track
+      c.fillRect(rectF(self.width - SbarW + 1, ty + 1,
+                       SbarW - 2, max(4'f32, th - 2)),
+                 rgb(96, 100, 106))  # thumb
+
   # A subtle border so the extent of every pane is obvious next to the
   # split gaps.
   c.frameRect(rectF(0, 0, self.width, self.height),
@@ -515,6 +553,36 @@ proc newTermPane*(parent: Container = nil): TermPane =
       self.sendToPty(text)
       text = ""
 
+  proc sbDragTo(self: TermPane, y: float32) =
+    # Map a pointer y to a scrollback row and jump there (shared by the
+    # press and the move so the thumb follows the cursor).
+    if self.term == nil or self.height <= 0: return
+    let (sTotal, _, sLen) = self.term.scrollbar
+    if sTotal <= sLen: return
+    let (th, _) = self.sbThumb(sTotal, 0, sLen)
+    let track = self.height
+    let frac = if track > th:
+      clamp((y - th / 2) / (track - th), 0, 1) else: 0'f32
+    self.sbSetOffset(int(frac * (sTotal - sLen).float32))
+
+  self.onMouseDown = proc(sender: Control, button: MouseButton,
+                          shift: ShiftState, x, y: float32) =
+    # Grabbing the scrollbar (its 10px strip on the right) starts a drag;
+    # the press also starts the pointer capture, so moves keep arriving.
+    if self.term == nil or button != mbLeft: return
+    let (sTotal, _, sLen) = self.term.scrollbar
+    if sTotal <= sLen: return
+    if x >= self.width - SbarW:
+      self.sbDrag = true
+      self.sbDragTo(y)
+
+  self.onMouseMove = proc(sender: Control, shift: ShiftState, x, y: float32) =
+    if self.sbDrag: self.sbDragTo(y)
+
+  self.onMouseUp = proc(sender: Control, button: MouseButton,
+                        shift: ShiftState, x, y: float32) =
+    self.sbDrag = false
+
   self.onMouseWheel = proc(sender: Control, shift: ShiftState,
                            dx, dy: float32, handled: var bool) =
     # Wheel towards the user (dy > 0) scrolls back into the history, three
@@ -531,12 +599,45 @@ loadForm MainForm, "unit1.nif":
   var shellNo: int
   var panels: seq[DockPanel]
 
+proc refreshCaret(self: MainForm) =
+  ## The focused pane's caret blinks; every other pane's stays solid.
+  let act = self.Dock1.activePanel
+  for p in self.panels:
+    if p.content of TermPane:
+      TermPane(p.content).activeCaret = (p == act)
+
+proc maybeQuitLast(self: MainForm) =
+  ## When the last terminal closes, the app closes with it.
+  if self.panels.len == 0: Application.terminate()
+
+proc closePanel(self: MainForm, panel: DockPanel) =
+  if panel == nil: return
+  if panel.content of TermPane: TermPane(panel.content).shutdown()
+  self.panels.keepItIf(it != panel)
+  # close() asks the site's onClose (a veto point) and detaches; removePanel
+  # then frees it for good, so a closed terminal never lingers hidden.
+  discard panel.close()
+  self.Dock1.removePanel(panel)
+  # The dock does not pick a successor when the active panel goes away
+  # (terminator focuses a neighbour); activate a remaining panel ourselves.
+  if self.panels.len > 0 and self.Dock1.activePanel == nil:
+    for p in self.panels:
+      if p.group != nil:
+        p.activate(focus = true)
+        break
+  self.refreshCaret()
+  self.maybeQuitLast()
+
 proc newShellPane(self: MainForm, site: DockSite): TermPane =
   ## A new terminal panel, docked as a tab of the site's first group.
   inc self.shellNo
   let panel = newDockPanel(site, "shell" & $self.shellNo)
   let pane = newTermPane()
   panel.content = pane
+  pane.ownerExit = proc(p: TermPane) =
+    let pn = p.panelOf()
+    if pn != nil: self.closePanel(pn)
+    else: p.shutdown()
   pane.startShell()
   self.panels.add panel
   result = pane
@@ -570,35 +671,6 @@ proc focusNeighbor(self: MainForm, dirX, dirY: int) =
       best = p
   if best != nil: best.activate(focus = true)
 
-proc refreshCaret(self: MainForm) =
-  ## The focused pane's caret blinks; every other pane's stays solid.
-  let act = self.Dock1.activePanel
-  for p in self.panels:
-    if p.content of TermPane:
-      TermPane(p.content).activeCaret = (p == act)
-
-proc maybeQuitLast(self: MainForm) =
-  ## When the last terminal closes, the app closes with it.
-  if self.panels.len == 0: Application.terminate()
-
-proc closePanel(self: MainForm, panel: DockPanel) =
-  if panel == nil: return
-  if panel.content of TermPane: TermPane(panel.content).shutdown()
-  self.panels.keepItIf(it != panel)
-  # close() asks the site's onClose (a veto point) and detaches; removePanel
-  # then frees it for good, so a closed terminal never lingers hidden.
-  discard panel.close()
-  self.Dock1.removePanel(panel)
-  # The dock does not pick a successor when the active panel goes away
-  # (terminator focuses a neighbour); activate a remaining panel ourselves.
-  if self.panels.len > 0 and self.Dock1.activePanel == nil:
-    for p in self.panels:
-      if p.group != nil:
-        p.activate(focus = true)
-        break
-  self.refreshCaret()
-  self.maybeQuitLast()
-
 proc FormCreate(self: MainForm, sender: Control) =
   # App shortcuts (Ctrl+W, Ctrl+T, Ctrl+=, Alt+arrows, ...) must run before
   # the focused terminal swallows every key into the PTY, so let the form
@@ -607,6 +679,10 @@ proc FormCreate(self: MainForm, sender: Control) =
   # The panel the form file declares; give it a shell.
   let pane = newTermPane()
   self.Shell1.content = pane
+  pane.ownerExit = proc(p: TermPane) =
+    let pn = p.panelOf()
+    if pn != nil: self.closePanel(pn)
+    else: p.shutdown()
   pane.startShell()
   self.panels.add self.Shell1
   inc self.shellNo

@@ -116,9 +116,14 @@ proc newTerminal*(cols = 80, rows = 24): Terminal =
     addr fg), "ghostty_terminal_set(COLOR_FOREGROUND)"
   check ghostty_terminal_set(h, terminalOptColorBackground,
     addr bg), "ghostty_terminal_set(COLOR_BACKGROUND)"
-  # Scrollback history: the library default is a single ~10 KB page; ask
-  # for a generous line limit instead (the lib prunes in whole pages, so
-  # the real limit is a little above this).
+  # Scrollback history: the library default is a ~10 KB BYTE cap that
+  # silently drops the oldest lines (a single big write from `seq 1 2000`
+  # kept only ~850 lines!). Ask for a generous line limit instead, and a
+  # byte cap that never binds so the line limit is the only one that prunes
+  # (the lib prunes in whole pages, so the real limit is a little above).
+  var maxBytes = 1 shl 30 
+  check ghostty_terminal_set(h, terminalOptScrollbackMaxBytes,
+    addr maxBytes), "ghostty_terminal_set(SCROLLBACK_MAX_BYTES)"
   var maxLines = ScrollbackMaxLines.csize_t
   check ghostty_terminal_set(h, terminalOptScrollbackMaxLines,
     addr maxLines), "ghostty_terminal_set(SCROLLBACK_MAX_LINES)"

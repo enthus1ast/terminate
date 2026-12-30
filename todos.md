@@ -1,5 +1,11 @@
 - DONE Scrolling scrollback (10k lines, Shift+PageUp/PageDown, mouse wheel,
-  snaps back to the bottom on typing) -- still TODO: visible scrollbar
+  snaps back to the bottom on typing)
+- DONE Visible scrollbar: 10px track/thumb on the pane's right edge,
+  click-to-jump and thumb dragging
+- DONE Scrollback byte cap: libghostty-vt defaults to a 10 KB BYTE limit
+  that silently pruned the oldest lines (one big `seq 1 2000` write kept
+  only ~850 lines); newTerminal now raises it to 1 GiB so the 10k line
+  limit is the only pruning rule
   (configurable, in settings)
 - TODO fix bad performance (and huge cpu usage) on resize. Also flickering on resize
 - DONE set assets/terminate.jpeg as the apps icon (via the form file: (icon "assets/terminate.jpeg"))
