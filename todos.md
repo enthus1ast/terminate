@@ -10,9 +10,15 @@
 - TODO fix bad performance (and huge cpu usage) on resize. Also flickering on resize
 - DONE set assets/terminate.jpeg as the apps icon (via the form file: (icon "assets/terminate.jpeg"))
 - DONE Only the active terminal's caret blinks; others draw a solid rectangle
-- TODO select text (shift select) 
-    ctrl + shift + c  == COPY selection
-    ctrl + shift + v  == PASTE selection 
+- DONE Mouse text selection: left-drag selects (highlight painted under the
+  text from libghostty-vt's row-local selection ranges), double-click selects
+  the word under the pointer (gesture deep-press), single click clears
+    DONE ctrl + shift + c  == COPY selection (plain text to the system clipboard)
+    DONE ctrl + shift + v  == PASTE selection (clipboard text into the PTY)
+- TODO triple-click selects the line (gesture supports it; needs click count 3)
+- TODO shift+arrows / shift+click extend the selection (gnome-terminal style)
+- TODO after copy say so in the status bar 
+
 - TODO Mouse clicks etc mouse in general
 - TODO ctrl + click on paths opens in default app? Create content handling plugins?
 - TODO ctrl + hover over paths eg on images shows a preview

@@ -553,18 +553,31 @@ proc selectionGesture*(sg: SelectionGesture, t: Terminal,
            of selDrag: sg.evDrag
            of selRelease: sg.evRelease
            of selDeepPress: sg.evDeepPress
+  if kind == selDeepPress:
+    # Deep press events only accept word-boundary codepoints: the selection
+    # anchor comes from the press event that precedes it (the library keeps
+    # the active click pin). Send the event as-is.
+    var sel: GhosttySelection
+    let res = ghostty_selection_gesture_event(sg.g, t.h, ev, addr sel)
+    if res == ghosttySuccess: return (ok: true, sel: sel)
+    if res == ghosttyNoValue: return (ok: false, sel: sel)
+    check(res, "ghostty_selection_gesture_event")
+
   var r = GhosttyGridRef()
+  var haveRef = false
   if x >= 0 and y >= 0:
     # A release outside the grid is legal (the library records "pointer did
-    # not map to a cell"); press/drag callers clamp their coordinates.
+    # not map to a cell", signalled by a NULL ref value); press/drag callers
+    # clamp their coordinates.
     if kind == selRelease:
-      if ghostty_terminal_grid_ref(t.h, mkViewportPoint(x, y), addr r) !=
-          ghosttySuccess:
-        r = GhosttyGridRef()
+      haveRef = ghostty_terminal_grid_ref(t.h, mkViewportPoint(x, y),
+        addr r) == ghosttySuccess
     else:
       r = t.gridRef(x, y)
+      haveRef = true
   check ghostty_selection_gesture_event_set(ev,
-    cint(selGestureOptRef), addr r), "gesture_event_set(REF)"
+    cint(selGestureOptRef),
+    (if haveRef: cast[pointer](addr r) else: nil)), "gesture_event_set(REF)"
   var pos = GhosttySurfacePosition(x: cdouble(px), y: cdouble(py))
   discard ghostty_selection_gesture_event_set(ev,
     cint(selGestureOptPosition), addr pos)
