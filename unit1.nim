@@ -973,8 +973,8 @@ proc newTermPane*(parent: Container = nil): TermPane =
     let down = self.mouseSeq(mouseActionPress, wb, modsOf(shift), x = 0, y = 0)
     discard self.mouseSeq(mouseActionRelease, wb, modsOf(shift), x = 0, y = 0)
     if not down:
-      # No wheel tracking: three lines of scrollback per notch.
-      self.scrollBy(int(-dy * 3.0))
+      # No wheel tracking: the configured number of scrollback lines per notch.
+      self.scrollBy(int(-dy * appConfig.scrollSpeed.float32))
 
 # ------------------------------------------------------------------ MainForm
 

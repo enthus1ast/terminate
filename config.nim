@@ -23,15 +23,19 @@ type
     fontSize*: int          ## font size of a terminal (Ctrl+= / Ctrl+- zooms)
     cursorBlink*: bool      ## the focused pane's caret blinks
     scrollbackLines*: int   ## scrollback history limit, in lines
+    scrollSpeed*: int       ## scrollback lines per wheel notch (touchpads
+      ## fire many small notches, so 1 can feel right where 3 used to)
 
 const
   defaultFontSize* = 14
   defaultCursorBlink* = true
   defaultScrollbackLines* = 10_000
+  defaultScrollSpeed* = 3
 
 proc defaultConfig*(): Config =
   Config(fontSize: defaultFontSize, cursorBlink: defaultCursorBlink,
-         scrollbackLines: defaultScrollbackLines)
+         scrollbackLines: defaultScrollbackLines,
+         scrollSpeed: defaultScrollSpeed)
 
 var appConfig* = defaultConfig()
   ## The live settings: loaded once at startup, replaced when the settings
@@ -91,6 +95,8 @@ proc loadConfig*(path = configPath()): Config =
     result.cursorBlink = root.at(["cursor", "blink"]).flag(result.cursorBlink)
     result.scrollbackLines =
       root.at(["scrollback", "lines"]).num(result.scrollbackLines)
+    result.scrollSpeed =
+      max(1, min(20, root.at(["scroll", "speed"]).num(result.scrollSpeed)))
   except CatchableError as e:
     # A broken settings file must not stop the app; keep the defaults.
     stderr.writeLine "terminate: ", path, ": ", e.msg, " (using defaults)"
@@ -109,7 +115,8 @@ proc saveConfig*(c: Config, path = configPath()): bool =
     outp.add "  (font\n    (size " & $c.fontSize & "))\n"
     outp.add "  (cursor\n    (blink " &
       (if c.cursorBlink: "true" else: "false") & "))\n"
-    outp.add "  (scrollback\n    (lines " & $c.scrollbackLines & ")))\n"
+    outp.add "  (scrollback\n    (lines " & $c.scrollbackLines & "))\n"
+    outp.add "  (scroll\n    (speed " & $c.scrollSpeed & ")))\n"
     writeFile(path, outp)
     result = true
   except CatchableError as e:

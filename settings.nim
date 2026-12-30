@@ -15,12 +15,14 @@ proc loadFrom*(self: SettingsForm, c: Config) =
   self.fontSizeEdit.value = c.fontSize
   self.blinkCheck.checked = c.cursorBlink
   self.scrollbackEdit.value = c.scrollbackLines
+  self.speedEdit.value = c.scrollSpeed
 
 proc collect*(self: SettingsForm): Config =
   ## The widget values as a config value (the caller saves and applies it).
   Config(fontSize: self.fontSizeEdit.value,
          cursorBlink: self.blinkCheck.checked,
-         scrollbackLines: self.scrollbackEdit.value)
+         scrollbackLines: self.scrollbackEdit.value,
+         scrollSpeed: self.speedEdit.value)
 
 proc okClick(self: SettingsForm, sender: Control) =
   self.modalResult = mrOk
