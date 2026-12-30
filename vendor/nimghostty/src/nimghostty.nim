@@ -242,20 +242,31 @@ func cellText(buf: ptr GhosttyBuffer): string =
   if result.len > 0:
     copyMem(addr result[0], buf.data, int(buf.len))
 
+var graphemesStor: seq[uint8]
+  ## Scratch buffer for `graphemes`, reused across calls. Paint decodes
+  ## every visible cell EVERY frame (thousands of calls); a fresh
+  ## newSeq[uint8](64) per cell showed up as ~40% of the frame in profiles.
+  ## Single-threaded: only the paint path reads render-state cells.
+
 proc graphemes(cells: GhosttyRenderStateRowCells): string =
-  ## Reads the current cell's graphemes into a string, growing the buffer
-  ## when the library reports it is too small.
-  var stor = newSeq[uint8](64)
-  var buf = GhosttyBuffer(data: addr stor[0], cap: 64)
+  ## Reads the current cell's graphemes into a string, growing the scratch
+  ## buffer when the library reports it is too small.
+  if graphemesStor.len == 0:
+    graphemesStor = newSeq[uint8](64)
+  var buf = GhosttyBuffer(data: addr graphemesStor[0],
+    cap: graphemesStor.len.csize_t)
   var res = ghostty_render_state_row_cells_get(cells,
     renderCellDataGraphemesUtf8, addr buf)
   if res == ghosttyOutOfSpace:
-    stor = newSeq[uint8](buf.len)
-    buf = GhosttyBuffer(data: addr stor[0], cap: buf.cap)
+    graphemesStor = newSeq[uint8](int(buf.len) + 8)
+    buf = GhosttyBuffer(data: addr graphemesStor[0],
+      cap: graphemesStor.len.csize_t)
     res = ghostty_render_state_row_cells_get(cells,
       renderCellDataGraphemesUtf8, addr buf)
   check res, "row_cells_get(GRAPHEMES_UTF8)"
-  result = cellText(addr buf)
+  if buf.len == 0: return ""
+  result = newString(int(buf.len))
+  copyMem(addr result[0], buf.data, int(buf.len))
 
 proc readCell*(rs: RenderState): Cell =
   ## Reads the current cell (graphemes + style) from the row-cells
@@ -274,13 +285,20 @@ proc readCell*(rs: RenderState): Cell =
       GhosttyStyleColorTag(st.bgColor.tag) == styleColorNone:
     st.bgColor.tag = uint8(styleColorRgb)
     st.bgColor.value.rgb = bg
-  var fg: GhosttyColorRgb
-  if ghostty_render_state_row_cells_get(rs.cells, renderCellDataFgColor,
-      addr fg) == ghosttySuccess and
-      GhosttyStyleColorTag(st.fgColor.tag) == styleColorNone:
-    st.fgColor.tag = uint8(styleColorRgb)
-    st.fgColor.value.rgb = fg
-  Cell(text: rs.cells.graphemes, style: st)
+  let text = rs.cells.graphemes
+  # Blank cells never paint a foreground colour (the cursor is drawn from
+  # the render state's cursor query, not per-cell), so skip the FFI call
+  # for them — a full screen of text-heavy content still saves on the
+  # trailing blank columns of every row.
+  var st2 = st
+  if text.len > 0:
+    var fg: GhosttyColorRgb
+    if ghostty_render_state_row_cells_get(rs.cells, renderCellDataFgColor,
+        addr fg) == ghosttySuccess and
+        GhosttyStyleColorTag(st.fgColor.tag) == styleColorNone:
+      st2.fgColor.tag = uint8(styleColorRgb)
+      st2.fgColor.value.rgb = fg
+  Cell(text: text, style: st2)
 
 iterator rows*(rs: RenderState): tuple[y: uint16, cells: seq[Cell]] =
   ## All rows of the last `update`, in order. Safe to call repeatedly: the

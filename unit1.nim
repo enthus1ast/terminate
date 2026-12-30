@@ -498,23 +498,16 @@ method paint(self: TermPane, c: Canvas) =
     of styleColorNone:
       rgb(fallback.r.int, fallback.g.int, fallback.b.int)
 
-  proc sameColor(a, b: GhosttyStyleColor): bool =
-    # The full value, not just the tag: htop's tab bar is "[Main]" with the
-    # brackets in the background colour and the label in another one. Keying
-    # runs on the tag alone merged them and painted the whole run with the
-    # first cell's foreground, so the label came out background-on-background
-    # (invisible).
-    a.tag == b.tag and
-    (if GhosttyStyleColorTag(a.tag) == styleColorPalette:
-       a.value.palette == b.value.palette
-     elif GhosttyStyleColorTag(a.tag) == styleColorRgb: a.value.rgb.r == b.value.rgb.r and
-       a.value.rgb.g == b.value.rgb.g and a.value.rgb.b == b.value.rgb.b
-     else: true)
-
   proc sameStyle(a, b: GhosttyStyle): bool =
-    a.flags == b.flags and sameColor(a.fgColor, b.fgColor) and
-    sameColor(a.bgColor, b.bgColor) and sameColor(a.underlineColor,
-      b.underlineColor)
+    # GhosttyStyle is a fixed 16-byte POD and the library guarantees every
+    # reserved bit and padding byte is zero, so style.h itself says two
+    # library styles may be compared with memcmp. That is one word-compare
+    # per cell boundary instead of the per-field tag dispatch below (which
+    # profiled at ~7% of a frame); comparing the full values also keeps the
+    # htop "[Main]" case correct: the brackets and the label share a tag but
+    # not a colour, and keying runs on the tag alone painted the label
+    # background-on-background.
+    sizeof(GhosttyStyle) == 16 and cmpMem(addr a, addr b, 16) == 0
 
   # Draw every row, grouping cells into runs of equal style. Runs are also
   # split at the selection's row-local range boundaries so the highlight is
@@ -522,6 +515,17 @@ method paint(self: TermPane, c: Canvas) =
   var selRanges: seq[tuple[y: uint16, x0, x1: uint16]] = @[]
   if self.hasSel: selRanges = self.rs.rowSelections()
   let selBg = rgb(40, 76, 120)
+
+  # Frame-reusable scratch: allocating a seq[bool]x2 + seq[int] + string
+  # PER ROW PER FRAME showed up in profiles during fast scrolling, so the
+  # buffers live across rows and frames and are only reset in place.
+  var wideArr: seq[bool] = @[]
+  var linkArr: seq[bool] = @[]
+  var roff: seq[int] = @[]
+  var run = ""
+  # Height of a text line in this font, so runs can be vertically centred
+  # without measuring every one of them (see the drawText call below).
+  let lineH = c.measureText("Mg", self.mono).h
 
   for (y, cells) in self.rs.rows:
     if y >= self.rows.uint16: break
@@ -540,9 +544,12 @@ method paint(self: TermPane, c: Canvas) =
     # Per-cell GHOSTTY_CELL_WIDE / OSC 8 lookup. Only cells WITH text are
     # queried: blank cells cannot start a wide glyph or a link (the spacer
     # tail behind a wide glyph is consumed by the wide branch below).
-    var wideArr = newSeq[bool](cells.len)
-    var linkArr = newSeq[bool](cells.len)
+    if wideArr.len < cells.len:
+      wideArr.setLen(cells.len)
+      linkArr.setLen(cells.len)
     for k in 0 ..< cells.len:
+      wideArr[k] = false
+      linkArr[k] = false
       if cells[k].text.len > 0:
         let fl = self.term.cellWideLink(k, y.int)
         wideArr[k] = fl.wide
@@ -624,8 +631,8 @@ method paint(self: TermPane, c: Canvas) =
         elif not (bg.r == def.bg.r and bg.g == def.bg.g and bg.b == def.bg.b):
           c.fillRect(rectF(k.float32 * self.cellW, top, bw, self.cellH), bg)
         k = m
-      var run = ""
-      var roff: seq[int] = @[] # run-char offset where each cell's text starts
+      run.setLen(0)
+      roff.setLen(0)
       for k2 in i ..< j:
         # Blank cells carry an EMPTY text in libghostty-vt's render state,
         # not " ": concatenating them verbatim collapsed the run ("│" + 100
@@ -646,13 +653,14 @@ method paint(self: TermPane, c: Canvas) =
                 elif bold: self.monoBold
                 elif ital: self.monoItalic
                 else: self.mono
-        # The rect must NOT be just w+4: synthesised bold glyphs render wider
-        # than their advance and textRect clips at the rect, which used to cut
-        # the tail off bold runs ("127.0.0.1" losing its "1"). The pane clips
-        # at its own bounds anyway, so hand the run the rest of the pane.
-        c.textRect(run, f,
-                   rectF(x, top, self.width - x, self.cellH), fg,
-                   taLeft, vaCenter, wrap = false, ellipsis = false)
+        # drawText, not textRect: a left-aligned single line needs no
+        # measure/fit pass, and TTF_GetTextSize per run profiled at ~10% of
+        # a frame. Vertical centring uses the font's line height, which is
+        # the same for every face here. No clip on purpose: synthesised
+        # bold glyphs render wider than their advance and clipping cut the
+        # tail off bold runs ("127.0.0.1" losing its "1"); the pane clips at
+        # its own bounds anyway.
+        c.drawText(run, f, x, top + (self.cellH - lineH) / 2, fg)
         # Underline: the style lives in flag bits 8..10 (1 single, 2 double,
         # 3 curly, 4 dotted, 5 dashed). SDL_ttf cannot draw it, so paint a
         # plain line (double = two) under the run's cells.
