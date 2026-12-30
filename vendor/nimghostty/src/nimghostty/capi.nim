@@ -326,6 +326,7 @@ const
   terminalOptWritePty* = 2 ## GHOSTTY_TERMINAL_OPT_WRITE_PTY
   terminalOptColorForeground* = 12 ## GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND
   terminalOptColorBackground* = 13 ## GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND
+  terminalOptColorPalette* = 15 ## GHOSTTY_TERMINAL_OPT_COLOR_PALETTE
 
 type
   GhosttyTerminalWritePtyFn* = proc(terminal: GhosttyTerminal,

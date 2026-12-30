@@ -23,6 +23,13 @@
       "nfm": "settings.nif",
       "isForm": false,
       "formType": ""
+    },
+    {
+      "name": "themes",
+      "nim": "themes.nim",
+      "nfm": "",
+      "isForm": false,
+      "formType": ""
     }
   ],
   "fonts": [],

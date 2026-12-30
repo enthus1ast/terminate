@@ -10,7 +10,11 @@
 ##     (cursor
 ##       (blink true))
 ##     (scrollback
-##       (lines 10000)))
+##       (lines 10000))
+##     (scroll
+##       (speed 3))
+##     (theme
+##       (name "dark")))
 ##
 ## The values are grouped so later areas (themes, keybindings, profiles, ...)
 ## can arrive as new groups without disturbing old files: unknown or missing
@@ -25,17 +29,20 @@ type
     scrollbackLines*: int   ## scrollback history limit, in lines
     scrollSpeed*: int       ## scrollback lines per wheel notch (touchpads
       ## fire many small notches, so 1 can feel right where 3 used to)
+    themeName*: string      ## "dark" or "light": app chrome + terminal palette
 
 const
   defaultFontSize* = 14
   defaultCursorBlink* = true
   defaultScrollbackLines* = 10_000
   defaultScrollSpeed* = 3
+  defaultThemeName* = "dark"
 
 proc defaultConfig*(): Config =
   Config(fontSize: defaultFontSize, cursorBlink: defaultCursorBlink,
          scrollbackLines: defaultScrollbackLines,
-         scrollSpeed: defaultScrollSpeed)
+         scrollSpeed: defaultScrollSpeed,
+         themeName: defaultThemeName)
 
 var appConfig* = defaultConfig()
   ## The live settings: loaded once at startup, replaced when the settings
@@ -72,6 +79,13 @@ func num(n: NifNode, default: int): int =
     else: discard
   default
 
+func str(n: NifNode, default: string): string =
+  ## The first string atom of `n` (else `default`).
+  if n == nil: return default
+  for ch in n.items:
+    if ch.kind == nkStrLit: return ch.strVal
+  default
+
 func flag(n: NifNode, default: bool): bool =
   ## A bare `true`/`false` identifier atom (else `default`).
   if n == nil: return default
@@ -97,6 +111,8 @@ proc loadConfig*(path = configPath()): Config =
       root.at(["scrollback", "lines"]).num(result.scrollbackLines)
     result.scrollSpeed =
       max(1, min(20, root.at(["scroll", "speed"]).num(result.scrollSpeed)))
+    let theme = root.at(["theme", "name"]).str(result.themeName)
+    result.themeName = if theme == "light": "light" else: "dark"
   except CatchableError as e:
     # A broken settings file must not stop the app; keep the defaults.
     stderr.writeLine "terminate: ", path, ": ", e.msg, " (using defaults)"
@@ -116,7 +132,8 @@ proc saveConfig*(c: Config, path = configPath()): bool =
     outp.add "  (cursor\n    (blink " &
       (if c.cursorBlink: "true" else: "false") & "))\n"
     outp.add "  (scrollback\n    (lines " & $c.scrollbackLines & "))\n"
-    outp.add "  (scroll\n    (speed " & $c.scrollSpeed & ")))\n"
+    outp.add "  (scroll\n    (speed " & $c.scrollSpeed & "))\n"
+    outp.add "  (theme\n    (name \"" & c.themeName & "\")))\n"
     writeFile(path, outp)
     result = true
   except CatchableError as e:

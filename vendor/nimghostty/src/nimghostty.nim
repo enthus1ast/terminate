@@ -12,6 +12,7 @@
 ## The raw bindings stay available via `nimghostty/capi`.
 
 import std/tables
+import std/options
 import nimghostty/capi
 
 export capi
@@ -138,6 +139,20 @@ proc setScrollbackLines*(t: Terminal, lines: int) =
   check ghostty_terminal_set(t.h, terminalOptScrollbackMaxLines,
     addr maxLines), "ghostty_terminal_set(SCROLLBACK_MAX_LINES)"
 
+proc setColors*(t: Terminal, fg, bg: GhosttyColorRgb) =
+  ## Sets the terminal's default fg/bg. This is also what the library answers
+  ## OSC 11/12 (background/foreground) colour queries from, so programs that
+  ## probe the palette (nvim & co.) see the theme too.
+  check ghostty_terminal_set(t.h, terminalOptColorForeground,
+    addr fg), "ghostty_terminal_set(COLOR_FOREGROUND)"
+  check ghostty_terminal_set(t.h, terminalOptColorBackground,
+    addr bg), "ghostty_terminal_set(COLOR_BACKGROUND)"
+
+proc setPalette*(t: Terminal, pal: array[256, GhosttyColorRgb]) =
+  ## Sets the terminal's active 256-colour palette.
+  check ghostty_terminal_set(t.h, terminalOptColorPalette,
+    cast[pointer](addr pal[0])), "ghostty_terminal_set(COLOR_PALETTE)"
+
 proc handle*(t: Terminal): GhosttyTerminal = t.h
 ## The raw C handle, for `capi` calls this wrapper does not cover.
 
@@ -243,6 +258,7 @@ proc clean*(rs: RenderState) =
   ## Marks the current frame as drawn so the next `update` only reports
   ## changes (used by `dirtyRows`).
   check ghostty_render_state_clean(rs.h), "ghostty_render_state_clean"
+
 
 func cellText(buf: ptr GhosttyBuffer): string =
   if buf.len == 0 or buf.data == nil: return ""
@@ -741,3 +757,16 @@ proc mouseToPty*(t: Terminal, me: MouseEncoder, action: GhosttyMouseAction,
     raise newException(GhosttyError,
       "mouse_encoder_encode failed with code " & $res)
   result = buf[0 ..< written.int]
+
+var gDefaultPalette: Option[array[256, GhosttyColorRgb]]
+
+proc defaultPalette*(): array[256, GhosttyColorRgb] =
+  ## The library's built-in palette, snapshotted once via a throwaway
+  ## terminal so themes can override parts of it (e.g. the 16 ANSI colours)
+  ## while keeping the 256-colour ramp.
+  if gDefaultPalette.isNone:
+    let t = newTerminal(1, 1)
+    let rs = newRenderState()
+    rs.update(t)
+    gDefaultPalette = some(rs.palette())
+  result = gDefaultPalette.get

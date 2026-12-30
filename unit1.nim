@@ -26,6 +26,7 @@ import nimvcl/controls/statusbar
 import nimghostty
 import config
 import settings
+import themes
 {.pop.}
 
 # GhosttyKey values that collide with nimvcl's Key constants (keyHome, ...):
@@ -336,6 +337,12 @@ proc setFontSize*(self: TermPane, size: int) =
   self.redraw = true
   self.invalidate()
 
+proc forceRedraw*(self: TermPane) =
+  ## Repaint from a fresh render-state update (used when settings that are
+  ## not cell content change, e.g. the terminal's colours or palette).
+  self.redraw = true
+  self.invalidate()
+
 proc zoomIn*(self: TermPane) = self.setFontSize(self.fontSize + 1)
 proc zoomOut*(self: TermPane) = self.setFontSize(self.fontSize - 1)
 proc zoomReset*(self: TermPane) = self.setFontSize(defaultFontSize)
@@ -387,6 +394,7 @@ proc startShell*(self: TermPane) =
   ## Fork `$SHELL` in a PTY and wire its output into the terminal.
   self.term = newTerminal(DefaultCols, DefaultRows)
   self.term.setScrollbackLines(appConfig.scrollbackLines)
+  applyTermTheme(self.term, termTheme(appConfig.themeName))
   self.rs = newRenderState()
   self.enc = newKeyEncoder()
   self.selG = newSelectionGesture()
@@ -1010,9 +1018,13 @@ proc applyConfig(self: MainForm) =
       let tp = TermPane(p.content)
       tp.setFontSize(appConfig.fontSize)
       tp.term.setScrollbackLines(appConfig.scrollbackLines)
+      applyTermTheme(tp.term, termTheme(appConfig.themeName))
       if tp.blink != nil: tp.blink.enabled = appConfig.cursorBlink
       tp.cursorOn = true
       tp.invalidate()
+      # A repaint alone would reuse the old render state (old fg/bg/palette);
+      # the pane only re-reads the terminal when its redraw flag is set.
+      tp.forceRedraw()
 
 proc openSettings(self: MainForm) =
   ## The gear button in the status bar: change, save and apply the settings.
@@ -1023,6 +1035,9 @@ proc openSettings(self: MainForm) =
   if self.settingsDlg.showModal() == mrOk:
     appConfig = self.settingsDlg.collect()
     discard saveConfig(appConfig)
+    # The chrome follows the theme first (it repaints every form), then the
+    # terminals pick up their new palette/fg/bg.
+    applyAppTheme(appConfig.themeName)
     self.applyConfig()
     self.setStatus("Settings saved to " & configPath())
 
@@ -1116,6 +1131,7 @@ proc FormCreate(self: MainForm, sender: Control) =
   self.keyPreview = true
   # Settings (config.nif) before the first terminal reads them.
   appConfig = loadConfig()
+  applyAppTheme(appConfig.themeName)
   # The settings button: a panel pinned to the status bar's right corner.
   self.StatusBar1.simplePanel = false
   self.StatusBar1.sizeGrip = false
