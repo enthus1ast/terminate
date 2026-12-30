@@ -13,6 +13,14 @@
   strikethrough (bit 6), inverse (bit 4: effective fg/bg swap), invisible
   (bit 5: no glyph), blink (bit 3: toggles with the caret-blink phase, like
   xterm/vte use one rate for slow and rapid)
+- DONE OSC 8 hyperlinks: underlined while painting, Ctrl+click opens them
+  (xdg-open), hovering shows the URI in the status bar (cleared when the
+  pointer leaves the link)
+- DONE wide glyphs (emoji, CJK, ...): two-column cells are painted as one
+  grapheme centred over both columns and the spacer tail is skipped, so
+  nothing drifts any more; colour emoji render through nimvcl's emoji module
+  (scaled Noto Color Emoji bitmaps — SDL_ttf cannot scale them itself).
+  CJK stays tofu until a CJK font is installed (none on this system)
 - DONE tests/vtshowcase.nim: a self-contained tour of the commonly used
   terminal features (styles, 16/256/true colour, cursor shapes, OSC 8 links,
   unicode, scroll region, alternate screen, mouse tracking); `--all` for

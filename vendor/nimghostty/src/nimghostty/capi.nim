@@ -576,6 +576,25 @@ proc ghostty_terminal_grid_ref*(terminal: GhosttyTerminal,
                                 point: GhosttyPoint,
                                 outRef: ptr GhosttyGridRef): GhosttyResult {.importc.}
 
+proc ghostty_grid_ref_cell*(gref: ptr GhosttyGridRef,
+                            outCell: ptr uint64): GhosttyResult {.importc.}
+
+## ghostty/vt/screen.h: GHOSTTY_CELL_DATA_* keys for ghostty_cell_get.
+const
+  cellDataWide* = 3'i32            ## output: cint holding a GhosttyCellWide
+  cellDataHasHyperlink* = 7'i32    ## output: bool
+
+proc ghostty_cell_get*(cell: uint64, data: cint,
+                       outValue: pointer): GhosttyResult {.importc.}
+
+proc ghostty_cell_get_multi*(cell: uint64, count: csize_t, keys: ptr cint,
+    values: ptr pointer, outWritten: ptr csize_t): GhosttyResult {.importc.}
+
+## ghostty_grid_ref_hyperlink_uri: pass buf=nil to learn the URI length,
+## then allocate and call again. No hyperlink: GHOSTTY_SUCCESS, len 0.
+proc ghostty_grid_ref_hyperlink_uri*(gref: ptr GhosttyGridRef, buf: pointer,
+    bufLen: csize_t, outWritten: ptr csize_t): GhosttyResult {.importc.}
+
 proc ghostty_selection_gesture_new*(allocator: pointer,
                                     outGesture: ptr GhosttySelectionGesture): GhosttyResult {.importc.}
 

@@ -508,6 +508,35 @@ proc gridRef*(t: Terminal, x, y: int): GhosttyGridRef =
   check ghostty_terminal_grid_ref(t.h, mkViewportPoint(x, y), addr result),
     "ghostty_terminal_grid_ref"
 
+proc cellWideLink*(t: Terminal, x, y: int): tuple[wide: bool, hasLink: bool] =
+  ## The cell's GHOSTTY_CELL_WIDE (is it a two-column glyph?) and whether
+  ## it carries an OSC 8 hyperlink. One C call for both via cell_get_multi.
+  var gr = t.gridRef(x, y)
+  var cell: uint64 = 0
+  check ghostty_grid_ref_cell(addr gr, addr cell), "ghostty_grid_ref_cell"
+  var w: cint = 0
+  var link = false
+  var keys: array[2, cint] = [cellDataWide.cint, cellDataHasHyperlink.cint]
+  var vals: array[2, pointer] = [cast[pointer](addr w),
+                                 cast[pointer](addr link)]
+  var written: csize_t = 0
+  check ghostty_cell_get_multi(cell, 2, addr keys[0], addr vals[0],
+    addr written), "cell_get_multi(WIDE,HAS_HYPERLINK)"
+  (w == 1, link)
+
+proc hyperlinkURI*(t: Terminal, x, y: int): string =
+  ## The OSC 8 hyperlink URI of the cell at viewport (x, y); "" if none.
+  var gr = t.gridRef(x, y)
+  var len: csize_t = 0
+  # The size query answers GHOSTTY_OUT_OF_SPACE (with the length) whenever
+  # the cell HAS a link; only len 0 means "no hyperlink".
+  discard ghostty_grid_ref_hyperlink_uri(addr gr, nil, 0, addr len)
+  if len == 0:
+    return ""
+  var buf = newString(len.int)
+  let r = ghostty_grid_ref_hyperlink_uri(addr gr, addr buf[0], len, addr len)
+  if r != ghosttySuccess: "" else: buf[0 ..< len.int]
+
 proc setSelection*(t: Terminal, sel: ptr GhosttySelection) =
   ## Installs `sel` as the terminal's active selection (render state marks
   ## the cells). Passing nil clears it.

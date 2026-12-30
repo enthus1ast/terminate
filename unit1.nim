@@ -14,8 +14,9 @@
 ##   Ctrl+0            reset that terminal's font size
 ##   Ctrl+Tab          next tab, Ctrl+F4 close the active panel (docking)
 {.push warning[UnusedImport]: off.}
-import std/[os, sequtils, strutils]
+import std/[os, osproc, sequtils, strutils]
 import nimvcl/prelude
+import nimvcl/graphics/emoji
 import nimvcl/dsl/formload
 # nimrad: imports begin
 import nimvcl/core/fdwatch
@@ -117,6 +118,8 @@ type
     mBtnDown: bool       # a button was forwarded to the app on this press
     mBtn: GhosttyMouseButton  # which button is held while forwarding motion
     onCopy*: proc(self: TermPane, n: int)  # owner notes the copy (status bar)
+    onHoverUri*: proc(self: TermPane, uri: string)  # hovered OSC 8 link
+    hoverUri: string  # last URI reported to onHoverUri ("" = none)
     ownerExit*: proc(self: TermPane)  # the shell died: owner closes the panel
 
 method canFocus*(p: TermPane): bool = p.isVisible and p.isEnabled
@@ -490,10 +493,63 @@ method paint(self: TermPane, c: Canvas) =
       proc(k: int): bool = k >= selX0 and k <= selX1
     else:
       proc(k: int): bool = false)
+    # Per-cell GHOSTTY_CELL_WIDE / OSC 8 lookup. Only cells WITH text are
+    # queried: blank cells cannot start a wide glyph or a link (the spacer
+    # tail behind a wide glyph is consumed by the wide branch below).
+    var wideArr = newSeq[bool](cells.len)
+    var linkArr = newSeq[bool](cells.len)
+    for k in 0 ..< cells.len:
+      if cells[k].text.len > 0:
+        let fl = self.term.cellWideLink(k, y.int)
+        wideArr[k] = fl.wide
+        linkArr[k] = fl.hasLink
     var i = 0
     while i < cells.len:
+      if wideArr[i]:
+        # Width-2 glyph (emoji, CJK, ...): paint its background across the
+        # two columns and centre the grapheme over them; the spacer-tail
+        # cell behind it contributes nothing.
+        let stw = cells[i].style
+        var bgw = resolve(stw.bgColor, def.bg)
+        var fgw = resolve(stw.fgColor, def.fg)
+        if (stw.flags and 16'u16) != 0:
+          swap(fgw, bgw)
+        let xw = i.float32 * self.cellW
+        let ww = 2 * self.cellW
+        if inSel(i):
+          c.fillRect(rectF(xw, top, ww, self.cellH), selBg)
+        elif not (bgw.r == def.bg.r and bgw.g == def.bg.g and
+            bgw.b == def.bg.b):
+          c.fillRect(rectF(xw, top, ww, self.cellH), bgw)
+        if (stw.flags and 32'u16) == 0 and
+            not ((stw.flags and 8'u16) != 0 and not self.cursorOn):
+          # Colour emoji: SDL_ttf cannot scale Noto's bitmaps, but nimvcl's
+          # emoji module renders and caches them as scaled images (the same
+          # path RichView uses). Anything else (CJK, symbols) stays text.
+          let g = cells[i].text
+          let img = (if isEmoji(g):
+            emojiImage(g, max(1, int(round(self.cellH * c.scale)))) else: nil)
+          if img != nil:
+            let dh = self.cellH
+            let dw = img.width.float32 * dh / img.height.float32
+            c.drawImage(img,
+              rectF(xw + (ww - dw) / 2, top + (self.cellH - dh) / 2, dw, dh))
+          else:
+            c.textRect(g, self.mono,
+              rectF(xw, top, ww, self.cellH), fgw,
+              taCenter, vaCenter, wrap = false, ellipsis = false)
+        if linkArr[i]:
+          c.fillRect(rectF(xw, top + self.cellH - 2, ww, 1), fgw)
+        # The cell after a wide glyph is its spacer tail (empty) unless the
+        # line wrapped mid-glyph; only skip it when it carries no text.
+        if i + 1 < cells.len and cells[i + 1].text.len > 0:
+          inc i
+        else:
+          i += 2
+        continue
       var j = i + 1
-      while j < cells.len and sameStyle(cells[j].style, cells[i].style):
+      while j < cells.len and sameStyle(cells[j].style, cells[i].style) and
+          not wideArr[j]:
         inc j
       let st = cells[i].style
       var bg = resolve(st.bgColor, def.bg)
@@ -567,6 +623,19 @@ method paint(self: TermPane, c: Canvas) =
         if (st.flags and 64'u16) != 0:
           let sw = (j - i).float32 * self.cellW
           c.fillRect(rectF(x, top + self.cellH.float32 / 2, sw, 1), fg)
+        # OSC 8 hyperlink: a 1px underline in the text colour under every
+        # linked cell of the run (consecutive ones merged into segments).
+        var k3 = i
+        while k3 < j:
+          if linkArr[k3]:
+            var m3 = k3 + 1
+            while m3 < j and linkArr[m3]:
+              inc m3
+            c.fillRect(rectF(k3.float32 * self.cellW, top + self.cellH - 2,
+              (m3 - k3).float32 * self.cellW, 1), fg)
+            k3 = m3
+          else:
+            inc k3
       i = j
 
   # Cursor: a block (or bar/underline/hollow) drawn as an inverted cell in
@@ -748,6 +817,14 @@ proc newTermPane*(parent: Container = nil): TermPane =
     # A plain click clears the previous selection; a double-click selects
     # the word under the pointer (the gesture's deep-press behavior).
     let (col, row) = self.cellAt(x, y)
+    # Ctrl+click opens the OSC 8 hyperlink under the pointer (same rule as
+    # terminator/gnome-terminal: it wins over the app and over selection).
+    if ssCtrl in shift:
+      let uri = self.term.hyperlinkURI(col, row)
+      if uri.len > 0:
+        discard startProcess("xdg-open", args = [uri],
+          options = {poUsePath, poDaemon})
+        return
     # Left press: mouse-tracking apps take it before selection starts.
     if self.mouseSeq(mouseActionPress, mouseButtonLeft, modsOf(shift),
         x, y):
@@ -785,6 +862,12 @@ proc newTermPane*(parent: Container = nil): TermPane =
       # (1003); otherwise the encoder produces nothing and we drop it.
       discard self.mouseSeq(mouseActionMotion, mouseButtonUnknown,
         modsOf(shift), x, y)
+      # Show the OSC 8 URI under the pointer in the owner's status bar.
+      let (col, row) = self.cellAt(x, y)
+      let uri = self.term.hyperlinkURI(col, row)
+      if uri != self.hoverUri:
+        self.hoverUri = uri
+        if self.onHoverUri != nil: self.onHoverUri(self, uri)
 
   self.onMouseUp = proc(sender: Control, button: MouseButton,
                         shift: ShiftState, x, y: float32) =
@@ -863,6 +946,10 @@ proc copyNote(self: MainForm, p: TermPane, n: int) =
     (if n == 1: " character" else: " characters") &
     " to the clipboard"
 
+proc linkNote(self: MainForm, p: TermPane, uri: string) =
+  ## Show (or clear) the hovered OSC 8 hyperlink in the status bar.
+  self.StatusBar1.simpleText = uri
+
 proc newShellPane(self: MainForm, site: DockSite): TermPane =
   ## A new terminal panel, docked as a tab of the site's first group.
   inc self.shellNo
@@ -870,6 +957,7 @@ proc newShellPane(self: MainForm, site: DockSite): TermPane =
   let pane = newTermPane()
   panel.content = pane
   pane.onCopy = proc(p: TermPane, n: int) = self.copyNote(p, n)
+  pane.onHoverUri = proc(p: TermPane, uri: string) = self.linkNote(p, uri)
   pane.ownerExit = proc(p: TermPane) =
     let pn = p.panelOf()
     if pn != nil: self.closePanel(pn)
@@ -916,6 +1004,7 @@ proc FormCreate(self: MainForm, sender: Control) =
   let pane = newTermPane()
   self.Shell1.content = pane
   pane.onCopy = proc(p: TermPane, n: int) = self.copyNote(p, n)
+  pane.onHoverUri = proc(p: TermPane, uri: string) = self.linkNote(p, uri)
   pane.ownerExit = proc(p: TermPane) =
     let pn = p.panelOf()
     if pn != nil: self.closePanel(pn)
