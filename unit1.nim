@@ -96,6 +96,8 @@ type
     monoFamily: string  # terminal font family picked once at startup
     mono: FontSpec
     monoBold: FontSpec  # same family/size with fsBold (synthesised if absent)
+    monoItalic: FontSpec    # ... with fsItalic
+    monoBoldItalic: FontSpec # ... with both
     fontSize*: int      # per-terminal zoom level (Ctrl+= / Ctrl+-)
     cellW: float32
     cellH: float32
@@ -278,6 +280,8 @@ proc setFontSize*(self: TermPane, size: int) =
   self.fontSize = s
   self.mono = font(self.monoFamily, s.float32)
   self.monoBold = self.mono.bold()
+  self.monoItalic = self.mono.italic()
+  self.monoBoldItalic = self.monoBold.italic()
   self.cellW = 0 # metrics change -> remeasure, resize the grid, redraw
   self.cellH = 0
   self.redraw = true
@@ -343,6 +347,8 @@ proc startShell*(self: TermPane) =
   self.monoFamily = termMonoFamily()
   self.mono = font(self.monoFamily, self.fontSize.float32)
   self.monoBold = self.mono.bold()
+  self.monoItalic = self.mono.italic()
+  self.monoBoldItalic = self.monoBold.italic()
   self.cellW = 0 # metrics are measured on the first paint
   self.cellH = 0
   when defined(posix):
@@ -460,7 +466,8 @@ method paint(self: TermPane, c: Canvas) =
 
   proc sameStyle(a, b: GhosttyStyle): bool =
     a.flags == b.flags and sameColor(a.fgColor, b.fgColor) and
-    sameColor(a.bgColor, b.bgColor)
+    sameColor(a.bgColor, b.bgColor) and sameColor(a.underlineColor,
+      b.underlineColor)
 
   # Draw every row, grouping cells into runs of equal style. Runs are also
   # split at the selection's row-local range boundaries so the highlight is
@@ -489,8 +496,16 @@ method paint(self: TermPane, c: Canvas) =
       while j < cells.len and sameStyle(cells[j].style, cells[i].style):
         inc j
       let st = cells[i].style
-      let bg = resolve(st.bgColor, def.bg)
-      let fg = resolve(st.fgColor, def.fg)
+      var bg = resolve(st.bgColor, def.bg)
+      var fg = resolve(st.fgColor, def.fg)
+      # GHOSTTY_STYLE_FLAG_INVERSE (bit 4): swap the effective colours.
+      if (st.flags and 16'u16) != 0:
+        swap(fg, bg)
+      # GHOSTTY_STYLE_FLAG_FAINT (bit 2): blend the fg halfway to the bg.
+      if (st.flags and 4'u16) != 0:
+        fg = rgb((fg.r.int + bg.r.int) div 2,
+                 (fg.g.int + bg.g.int) div 2,
+                 (fg.b.int + bg.b.int) div 2)
       let x = i.float32 * self.cellW
       # Background fill: the run is split into segments at the selection's
       # range boundaries so selected cells get the highlight. Only the FILL
@@ -517,9 +532,18 @@ method paint(self: TermPane, c: Canvas) =
         # contribute its space to keep the run's glyphs on their columns.
         let t = cells[k2].text
         run.add(if t.len == 0: " " else: t)
-      if run.len > 0:
-        # GHOSTTY_STYLE_FLAG_BOLD (bit 0): draw the run with a bold face.
-        let f = if (st.flags and 1'u16) != 0: self.monoBold else: self.mono
+      # GHOSTTY_STYLE_FLAG_INVISIBLE (bit 5): the cell paints its background
+      # but no glyph. BLINK (bit 3) toggles with the caret-blink phase.
+      let invisible = (st.flags and 32'u16) != 0
+      let blinkOff = (st.flags and 8'u16) != 0 and not self.cursorOn
+      if run.len > 0 and not invisible and not blinkOff:
+        # GHOSTTY_STYLE_FLAG_BOLD (bit 0) / ITALIC (bit 1): pick the face.
+        let bold = (st.flags and 1'u16) != 0
+        let ital = (st.flags and 2'u16) != 0
+        let f = if bold and ital: self.monoBoldItalic
+                elif bold: self.monoBold
+                elif ital: self.monoItalic
+                else: self.mono
         # The rect must NOT be just w+4: synthesised bold glyphs render wider
         # than their advance and textRect clips at the rect, which used to cut
         # the tail off bold runs ("127.0.0.1" losing its "1"). The pane clips
@@ -527,6 +551,22 @@ method paint(self: TermPane, c: Canvas) =
         c.textRect(run, f,
                    rectF(x, top, self.width - x, self.cellH), fg,
                    taLeft, vaCenter, wrap = false, ellipsis = false)
+        # Underline: the style lives in flag bits 8..10 (1 single, 2 double,
+        # 3 curly, 4 dotted, 5 dashed). SDL_ttf cannot draw it, so paint a
+        # plain line (double = two) under the run's cells.
+        let uStyle = int((st.flags and (7'u16 shl 8)) shr 8)
+        if uStyle != 0:
+          # Unset underline colour means "use the foreground".
+          let uColor = (if GhosttyStyleColorTag(st.underlineColor.tag) ==
+              styleColorNone: fg else: resolve(st.underlineColor, def.fg))
+          let uw = (j - i).float32 * self.cellW
+          c.fillRect(rectF(x, top + self.cellH - 3, uw, 1), uColor)
+          if uStyle == 2: # double underline
+            c.fillRect(rectF(x, top + self.cellH - 5, uw, 1), uColor)
+        # GHOSTTY_STYLE_FLAG_STRIKETHROUGH (bit 6): a line through mid-height.
+        if (st.flags and 64'u16) != 0:
+          let sw = (j - i).float32 * self.cellW
+          c.fillRect(rectF(x, top + self.cellH.float32 / 2, sw, 1), fg)
       i = j
 
   # Cursor: a block (or bar/underline/hollow) drawn as an inverted cell in

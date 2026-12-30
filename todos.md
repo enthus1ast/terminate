@@ -7,6 +7,16 @@
   only ~850 lines); newTerminal now raises it to 1 GiB so the 10k line
   limit is the only pruning rule
   (configurable, in settings)
+- DONE full text-attribute rendering: italic (fsItalic face), faint (fg
+  blended 50% toward bg), underline + double underline (flags bits 8..10,
+  painted by hand since SDL_ttf cannot draw them, underline colour honoured),
+  strikethrough (bit 6), inverse (bit 4: effective fg/bg swap), invisible
+  (bit 5: no glyph), blink (bit 3: toggles with the caret-blink phase, like
+  xterm/vte use one rate for slow and rapid)
+- DONE tests/vtshowcase.nim: a self-contained tour of the commonly used
+  terminal features (styles, 16/256/true colour, cursor shapes, OSC 8 links,
+  unicode, scroll region, alternate screen, mouse tracking); `--all` for
+  headless runs
 - TODO fix bad performance (and huge cpu usage) on resize. Also flickering on resize
 - DONE set assets/terminate.jpeg as the apps icon (via the form file: (icon "assets/terminate.jpeg"))
 - DONE Only the active terminal's caret blinks; others draw a solid rectangle
@@ -73,7 +83,7 @@
   also moves focus to a remaining one instead of losing it)
 - TODO create "omni bar" with all commands commands "ctrl + shift + p"
 - TODO make a "minimap" scroll bar
-- TODO ctrl up down left right should directly activate the given terminal, currently it just activate the tab
+- DONE ctrl up down left right should directly activate the given terminal, currently it just activate the tab
 - DONE ctrl + scroll should zoom (per terminal, like Ctrl+= / Ctrl+-)
 - DONE on selection the characters "wiggle" (rounding): painting split the
   text runs at the selection boundaries, so a re-anchored fragment shifted
