@@ -14,7 +14,7 @@
 ##   Ctrl+0            reset that terminal's font size
 ##   Ctrl+Tab          next tab, Ctrl+F4 close the active panel (docking)
 {.push warning[UnusedImport]: off.}
-import std/[os, osproc, sequtils, strutils]
+import std/[os, osproc, sequtils, strutils, times]
 import nimvcl/prelude
 import nimvcl/graphics/emoji
 import nimvcl/dsl/formload
@@ -1000,6 +1000,9 @@ proc newTermPane*(parent: Container = nil): TermPane =
     # Wheel towards the user (dy > 0) scrolls back into the history, three
     # lines per notch; Ctrl+wheel zooms this terminal (terminator style).
     if self.term == nil or dy == 0: return
+    when defined(debugWheel):
+      stderr.writeLine "WHEEL dy=" & $dy & " speed=" & $appConfig.scrollSpeed &
+        " t=" & $epochTime()
     if ssCtrl in shift:
       if dy > 0: self.zoomIn() else: self.zoomOut()
       return
