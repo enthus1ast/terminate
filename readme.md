@@ -20,27 +20,38 @@
 
 ## Terminal Emulator Interface
 
-### Right-Click Context Menu
+### Keyboard Shortcuts
 
-Right-click on any terminal pane to open a context menu with the following entries:
+Global (handled by the main window before the terminal sees the key):
 
-| Entry | Shortcut | Description |
-|-------|----------|-------------|
-| Copy | Shift+Ctrl+C | Copy selected text |
-| Paste | Shift+Ctrl+V | Paste clipboard content |
-| Set Window Title | Ctrl+Alt+W | Change current window title |
-| Split Auto | Shift+Ctrl+A | Automatically split into 4-way layout |
-| Split Horizontally | Shift+Ctrl+O | Create horizontal split |
-| Split Vertically | Shift+Ctrl+E | Create vertical split |
-| Open Tab | Shift+Ctrl+T | Open a new terminal tab |
-| Close | Shift+Ctrl+W | Close the current pane/tab |
-| Zoom Terminal | — | Zoom in on terminal text |
-| Maximize Terminal | — | Maximize the current pane |
-| ☐ Read only | — | Toggle read-only mode |
-| ☑ Show scrollbar | Shift+Ctrl+S | Toggle scrollbar visibility |
-| Preferences | — | Open preferences dialog |
-| Profiles | → | Select a terminal profile |
-| Layouts... | Alt+L | Manage window layout settings |
+| Action | Shortcut |
+|--------|----------|
+| New terminal (split right of the active pane) | `Ctrl+T` |
+| Close the active terminal/panel | `Ctrl+W` |
+| Split vertically (side by side) | `Ctrl+Shift+E` |
+| Split horizontally (top/bottom) | `Ctrl+Shift+O` |
+| Zoom in | `Ctrl+=` / `Ctrl++` |
+| Zoom out | `Ctrl+-` |
+| Reset zoom | `Ctrl+0` |
+| Focus pane above | `Alt+Up` |
+| Focus pane below | `Alt+Down` |
+| Focus pane left | `Alt+Left` |
+| Focus pane right | `Alt+Right` |
+
+Per-terminal (only when a terminal pane has focus):
+
+| Action | Shortcut |
+|--------|----------|
+| Copy selection | `Ctrl+Shift+C` |
+| Paste clipboard | `Ctrl+Shift+V` |
+| Scrollback up / down | `Shift+PageUp` / `Shift+PageDown` |
+| Open the OSC 8 hyperlink under the pointer | `Ctrl+click` |
+| Rectangle (box) selection | `Ctrl+Shift+drag` |
+| Zoom in / out | `Ctrl+wheel` |
+
+Everything else is forwarded to the shell in the focused terminal.
+Settings (font size, cursor blink, scrollback, scroll speed, theme) are edited
+in the settings dialog, opened with the ⚙ button at the right of the status bar.
 
 ### App Appearance
 
@@ -80,41 +91,3 @@ references ~/projects/ghostling — minimal C terminal demo using libghostty (si
 references ~/projects/netty — Nim terminal emulator reference
 references ~/projects/libghostty — main terminal parsing / VT emulation library
 references ~/projects/terminator — UX reference (multi-pane, profiles, tab bar)
-
-# terminate's keybindings
-
-| Action | Shortcut |
-|--------|----------|
-| Open Preferences (Keybindings) | `<Ctrl><Shift>k` |
-| New Tab | `<Ctrl><Shift>t` |
-| Close Tab | `<Ctrl><Shift>w` |
-| Close Window | `<Ctrl><Shift>q` |
-| Cycle Next Tab | `<Ctrl>Tab` |
-| Cycle Prev Tab | `<Ctrl><Shift>Tab` |
-| Next Tab | `<Ctrl>Page_Down` |
-| Prev Tab | `<Ctrl>Page_Up` |
-| Go to Pane (up) | `<Alt>Up` |
-| Go to Pane (down) | `<Alt>Down` |
-| Go to Pane (left) | `<Alt>Left` |
-| Go to Pane (right) | `<Alt>Right` |
-| Split Auto (horiz/vert) | `<Ctrl><Shift>a` |
-| Split Horizontally | `<Ctrl><Shift>o` |
-| Split Vertically | `<Ctrl><Shift>e` |
-| Copy | `<Ctrl><Shift>c` |
-| Paste | `<Ctrl><Shift>v` |
-| Send Newline | `<Shift>Return` |
-| Zoom In | `<Ctrl>plus` |
-| Zoom Out | `<Ctrl>minus` |
-| Zoom Normal | `<Ctrl>0` |
-| Toggle Zoom | `<Ctrl><Shift>x` |
-| Maximize panel | `<Ctrl><Shift>z` |
-| Toggle Scrollbar | `<Ctrl><Shift>s` |
-| Search | `<Ctrl><Shift>f` |
-| Resize pane up | `<Ctrl><Shift>Up` |
-| Resize pane down | `<Ctrl><Shift>Down` |
-| Resize pane left | `<Ctrl><Shift>Left` |
-| Resize pane right | `<Ctrl><Shift>Right` |
-| Move tab left | `<Ctrl><Shift>Page_Up` |
-| Move tab right | `<Ctrl><Shift>Page_Down` |
-| Page up/down | handled by terminal renderer
-
