@@ -21,8 +21,8 @@
       "name": "settings",
       "nim": "settings.nim",
       "nfm": "settings.nif",
-      "isForm": false,
-      "formType": ""
+      "isForm": true,
+      "formType": "SettingsForm"
     }
   ],
   "fonts": [],

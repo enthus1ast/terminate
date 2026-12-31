@@ -157,10 +157,9 @@ proc saveConfig*(c: Config, path = configPath()): bool =
     if c.highlight.len > 0:
       outp.add "  (highlight#Regex patterns recoloured at paint time.#\n"
       for (pat, col) in c.highlight:
-        outp.add "    (rule \"" & pat & "\" \"" & col & "\"))\n"
-      outp.add ")\n"
-    else:
-      outp.add ")\n"
+        outp.add "    (rule \"" & pat & "\" \"" & col & "\")\n"
+      outp.add "  )\n"   # close the highlight group
+    outp.add ")\n"       # close the config compound
     writeFile(path, outp)
     result = true
   except CatchableError as e:

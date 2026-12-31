@@ -1,7 +1,7 @@
 (.nif27)
 (form :SettingsForm Form#Preferences, opened by the gear in the status bar#
   (width 400)
-  (height 318)
+  (height 500)
   (caption "Settings")
   (borderStyle bsSingle)
   (position poMainFormCenter)
@@ -60,21 +60,39 @@
     (top 198)
     (width 120)
     (style csDropDownList))
-  (object :noteLabel Label
+  (object :hlLabel Label
     (left 24)
     (top 236)
+    (caption "Highlights (pattern, colour)")
+    (font
+      (size 13)
+      (style (set fsBold))))
+  (object :hlBox ScrollBox
+    (left 24)
+    (top 264)
+    (width 352)
+    (height 116))
+  (object :addRowButton Button
+    (left 24)
+    (top 388)
+    (width 180)
+    (caption "+ Add highlight")
+    (onClick addRowClick))
+  (object :noteLabel Label
+    (left 24)
+    (top 426)
     (width 360)
     (caption "Applies to open terminals; saved to config.nif."))
   (object :okButton Button
     (left 200)
-    (top 270)
+    (top 456)
     (width 84)
     (caption "OK")
     (isDefault (true))
     (onClick okClick))
   (object :cancelButton Button
     (left 292)
-    (top 270)
+    (top 456)
     (width 84)
     (caption "Cancel")
     (isCancel (true))

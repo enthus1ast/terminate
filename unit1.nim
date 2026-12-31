@@ -13,6 +13,7 @@
 ##   Ctrl+= / Ctrl+-   zoom the active terminal in/out (per terminal)
 ##   Ctrl+0            reset that terminal's font size
 ##   Ctrl+,            open the settings dialog
+##   F11               toggle the window's fullscreen
 {.push warning[UnusedImport]: off.}
 import std/[os, osproc, sequtils, strutils, times]
 import nimvcl/prelude
@@ -1223,6 +1224,10 @@ proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
   proc paneShortcut(kc: uint32): bool =
     # Ctrl+Shift+letter for the letter keys (no Ctrl modifier needed)
     ssShift in shift and kc >= 97'u32 and kc <= 122'u32
+  if kc == 0x40000044'u32 and shift == {}:  # bare F11 — toggle fullscreen
+    self.fullScreen = not self.fullScreen
+    key = Key(0)
+    return
   if ctrl and ssShift in shift:
     case kc
     of 101'u32: # e — split vertically (side by side), like terminator
