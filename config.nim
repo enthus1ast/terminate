@@ -17,7 +17,7 @@
 ##       (name "dark")))
 ##
 ## The highlight rules carry optional style words after the colour:
-## `(highlight (rule "TODO" "#d75f5f" bold italic))`.
+## `(highlight (rule "TODO" "#d75f5f" bold italic underline strike blink))`.
 ##
 ## The values are grouped so later areas (themes, keybindings, profiles, ...)
 ## can arrive as new groups without disturbing old files: unknown or missing
@@ -33,9 +33,11 @@ type
     scrollSpeed*: int       ## scrollback lines per wheel notch (touchpads
       ## fire many small notches, so 1 can feel right where 3 used to)
     themeName*: string      ## "dark" or "light": app chrome + terminal palette
-    highlight*: seq[tuple[pattern, fg: string, bold, italic, blink: bool]]
+    highlight*: seq[tuple[pattern, fg: string, bold, italic, underline,
+      strike, blink: bool]]
       ## regex -> #rrggbb rules recoloured at paint time (TODO/DOING/DONE and
-      ## friends); each rule can also add the bold/italic/blink style flags
+      ## friends); each rule can also add the bold/italic/underline/strike/
+      ## blink style flags
 
 const
   defaultFontSize* = 14
@@ -44,13 +46,13 @@ const
   defaultScrollSpeed* = 3
   defaultThemeName* = "dark"
   defaultHighlightRules*: seq[tuple[pattern, fg: string, bold, italic,
-      blink: bool]] = @[
+      underline, strike, blink: bool]] = @[
     (pattern: "TODO", fg: "#d75f5f", bold: false, italic: false,
-      blink: false),                     # soft red
+      underline: false, strike: false, blink: false),  # soft red
     (pattern: "DOING", fg: "#d7af5f", bold: false, italic: false,
-      blink: false),                    # soft amber
+      underline: false, strike: false, blink: false), # soft amber
     (pattern: "DONE", fg: "#5faf87", bold: false, italic: false,
-      blink: false)]                     # soft green
+      underline: false, strike: false, blink: false)] # soft green
 
 proc defaultConfig*(): Config =
   Config(fontSize: defaultFontSize, cursorBlink: defaultCursorBlink,
@@ -128,7 +130,8 @@ proc loadConfig*(path = configPath()): Config =
       max(1, min(20, root.at(["scroll", "speed"]).num(result.scrollSpeed)))
     let theme = root.at(["theme", "name"]).str(result.themeName)
     result.themeName = if theme == "light": "light" else: "dark"
-    # (highlight (rule <pattern> <#rrggbb> [bold] [italic] [blink]) ...);
+    # (highlight (rule <pattern> <#rrggbb> [bold] [italic] [underline]
+    #   [strike] [blink]) ...);
     # no group means the defaults; old files without the style words keep
     # working (no modifier set).
     let hg = root.child("highlight")
@@ -138,7 +141,7 @@ proc loadConfig*(path = configPath()): Config =
         if ch.kind != nkCompound or ch.tag != "rule": continue
         var pat = ""; var col = ""
         var rule = (pattern: "", fg: "", bold: false, italic: false,
-          blink: false)
+          underline: false, strike: false, blink: false)
         for v in ch.items:
           case v.kind
           of nkStrLit:
@@ -148,6 +151,8 @@ proc loadConfig*(path = configPath()): Config =
             case v.ident
             of "bold": rule.bold = true
             of "italic": rule.italic = true
+            of "underline": rule.underline = true
+            of "strike": rule.strike = true
             of "blink": rule.blink = true
             else: discard
           else: discard
@@ -178,11 +183,13 @@ proc saveConfig*(c: Config, path = configPath()): bool =
     outp.add "  (theme\n    (name \"" & c.themeName & "\"))\n"
     if c.highlight.len > 0:
       outp.add "  (highlight#Regex patterns recoloured at paint time, " &
-        "plus optional bold/italic/blink style words.#\n"
+        "plus optional bold/italic/underline/strike/blink style words.#\n"
       for r in c.highlight:
         outp.add "    (rule \"" & r.pattern & "\" \"" & r.fg & "\""
         if r.bold: outp.add " bold"
         if r.italic: outp.add " italic"
+        if r.underline: outp.add " underline"
+        if r.strike: outp.add " strike"
         if r.blink: outp.add " blink"
         outp.add ")\n"
       outp.add "  )\n"   # close the highlight group

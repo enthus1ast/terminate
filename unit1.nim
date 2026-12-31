@@ -605,12 +605,20 @@ method paint(self: TermPane, c: Canvas) =
         while k < cells.len and colOff[k] < sp.b:
           stArr[k].fgColor.tag = 2.uint8
           stArr[k].fgColor.value.rgb = sp.color
-          # Style modifiers of the rule (BOLD / ITALIC / BLINK bits); the
-          # run painter below picks the face and the blink phase up from
-          # the flags, so no further painting changes are needed.
+          # Style modifiers of the rule (BOLD / ITALIC / BLINK / underline /
+          # strikethrough bits); the run painter below picks the face, the
+          # underline and the blink phase up from the flags, so no further
+          # painting changes are needed.
           if sp.bold: stArr[k].flags = stArr[k].flags or 1'u16
           if sp.italic: stArr[k].flags = stArr[k].flags or 2'u16
           if sp.blink: stArr[k].flags = stArr[k].flags or 8'u16
+          if sp.strike: stArr[k].flags = stArr[k].flags or 64'u16
+          if sp.underline:
+            # Underline lives in flag bits 8..10 (1 single, 2 double, ...):
+            # clear the field first so a pre-existing double/curly underline
+            # does not merge with the single style.
+            stArr[k].flags = (stArr[k].flags and not (7'u16 shl 8)) or
+              (1'u16 shl 8)
           inc k
     var i = 0
     while i < cells.len:

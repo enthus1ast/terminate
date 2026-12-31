@@ -57,7 +57,7 @@ Everything else is forwarded to the shell in the focused terminal.
 Settings — font size, cursor blink, scrollback, scroll speed, theme (the
 "General" page) and the highlight rules (the "Highlights" page: TODO/DOING/
 DONE recoloured by regex, each rule with a colour picker and bold/italic/
-blink checkboxes) — are edited in the settings dialog, opened with `Ctrl+,`
+underline/strike/blink checkboxes) — are edited in the settings dialog, opened with `Ctrl+,`
 or the ⚙ button at the right of the status bar.
 
 ### App Appearance

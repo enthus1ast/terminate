@@ -27,10 +27,11 @@ const
 
 type
   HlRow = ref object      ## one highlight rule: pattern edit, colour button,
-                          ## bold/italic/blink checkboxes, remove button
+                          ## style checkboxes (bold/italic/underline/strike/
+                          ## blink), remove button
     edit: Edit
     btn: Button
-    bold, ital, blink: CheckBox
+    bold, ital, under, strike, blink: CheckBox
     delBtn: Button
     fg: string
 
@@ -43,6 +44,8 @@ proc placeRow(row: HlRow) =
   row.btn.top = row.edit.top
   row.bold.top = row.edit.top
   row.ital.top = row.edit.top
+  row.under.top = row.edit.top
+  row.strike.top = row.edit.top
   row.blink.top = row.edit.top
   row.delBtn.top = row.edit.top
 
@@ -51,6 +54,8 @@ proc removeHlRow(self: SettingsForm, row: HlRow) =
   row.btn.free()
   row.bold.free()
   row.ital.free()
+  row.under.free()
+  row.strike.free()
   row.blink.free()
   row.delBtn.free()
   var j = 0
@@ -63,23 +68,27 @@ proc removeHlRow(self: SettingsForm, row: HlRow) =
   hlRows.setLen j
 
 proc addHlRow(self: SettingsForm, pattern, fg: string, bold, italic,
-    blink: bool) =
+    underline, strike, blink: bool) =
   ## A rule row inside the hlBox: pattern edit, a colour-swatch button (opens
-  ## the colour picker), bold/italic/blink checkboxes and a remove button.
-  ## The row keeps its colour in `fg`; the box tracks the content height, so
-  ## no manual relayout is needed.
+  ## the colour picker), style checkboxes (bold, italic, underline, strike,
+  ## blink) and a remove button. The row keeps its colour in `fg`; the box
+  ## tracks the content height, so no manual relayout is needed.
   let row = HlRow(fg: fg)
   hlRows.add row
-  row.edit = newEdit(self.hlBox, pattern, 0, 0, 180)
-  row.btn = newButton(self.hlBox, fg, 186, 0, 96)
+  row.edit = newEdit(self.hlBox, pattern, 0, 0, 170)
+  row.btn = newButton(self.hlBox, fg, 176, 0, 90)
   try: row.btn.color = parseColor(fg) except ValueError: discard
-  row.bold = newCheckBox(self.hlBox, "Bold", bold, 288, 0)
-  row.ital = newCheckBox(self.hlBox, "Italic", italic, 350, 0)
-  row.blink = newCheckBox(self.hlBox, "Blink", blink, 416, 0)
+  row.bold = newCheckBox(self.hlBox, "Bold", bold, 272, 0)
+  row.ital = newCheckBox(self.hlBox, "Italic", italic, 340, 0)
+  row.under = newCheckBox(self.hlBox, "Underline", underline, 412, 0)
+  row.strike = newCheckBox(self.hlBox, "Strike", strike, 510, 0)
+  row.blink = newCheckBox(self.hlBox, "Blink", blink, 582, 0)
   row.bold.hint = "Paint the match in bold"
   row.ital.hint = "Paint the match in italic"
+  row.under.hint = "Underline the match"
+  row.strike.hint = "Strike the match through"
   row.blink.hint = "Make the match blink (follows the caret blink phase)"
-  row.delBtn = newButton(self.hlBox, "✕", 482, 0, 36)
+  row.delBtn = newButton(self.hlBox, "✕", 644, 0, 36)
   placeRow(row)
   let r = row
   row.btn.onClick = proc(s: Control) =
@@ -92,7 +101,7 @@ proc addHlRow(self: SettingsForm, pattern, fg: string, bold, italic,
   row.delBtn.onClick = proc(s: Control) = self.removeHlRow(r)
 
 proc addRowClick(self: SettingsForm, sender: Control) =
-  self.addHlRow("", "#ff5f5f", false, false, false)
+  self.addHlRow("", "#ff5f5f", false, false, false, false, false)
 
 proc loadFrom*(self: SettingsForm, c: Config) =
   ## Fill the widgets from a config value.
@@ -111,11 +120,14 @@ proc loadFrom*(self: SettingsForm, c: Config) =
     r.btn.free()
     r.bold.free()
     r.ital.free()
+    r.under.free()
+    r.strike.free()
     r.blink.free()
     r.delBtn.free()
   hlRows.setLen 0
   for rule in c.highlight:
-    self.addHlRow(rule.pattern, rule.fg, rule.bold, rule.italic, rule.blink)
+    self.addHlRow(rule.pattern, rule.fg, rule.bold, rule.italic,
+      rule.underline, rule.strike, rule.blink)
 
 proc collect*(self: SettingsForm): Config =
   ## The widget values as a config value (the caller saves and applies it).
@@ -129,7 +141,8 @@ proc collect*(self: SettingsForm): Config =
     let pat = r.edit.text.strip()
     if pat.len > 0 and not result.highlight.anyIt(it.pattern == pat):
       result.highlight.add (pattern: pat, fg: r.fg, bold: r.bold.checked,
-        italic: r.ital.checked, blink: r.blink.checked)
+        italic: r.ital.checked, underline: r.under.checked,
+        strike: r.strike.checked, blink: r.blink.checked)
 
 proc okClick(self: SettingsForm, sender: Control) =
   self.modalResult = mrOk

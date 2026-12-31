@@ -1,6 +1,6 @@
 (.nif27)
 (form :SettingsForm Form#Preferences, opened by the gear in the status bar#
-  (width 600)
+  (width 760)
   (height 500)
   (caption "Settings")
   (borderStyle bsSingle)
@@ -15,7 +15,7 @@
   (object :pages PageControl
     (left 24)
     (top 52)
-    (width 552)
+    (width 712)
     (height 368)
     (object :generalPage TabSheet
       (caption "&General")
@@ -72,15 +72,15 @@
       (object :hlLabel Label
         (left 16)
         (top 12)
-        (width 520)
-        (caption "Regex patterns recoloured at paint time: colour, bold, italic, blink")
+        (width 680)
+        (caption "Regex patterns recoloured at paint time: colour, bold, italic, underline, strike, blink")
         (font
           (size 13)
           (style (set fsBold))))
       (object :hlBox ScrollBox
         (left 16)
         (top 44)
-        (width 520)
+        (width 680)
         (height 240))
       (object :addRowButton Button
         (left 16)
@@ -91,17 +91,17 @@
   (object :noteLabel Label
     (left 24)
     (top 430)
-    (width 552)
+    (width 712)
     (caption "Applies to open terminals; saved to config.nif."))
   (object :okButton Button
-    (left 400)
+    (left 556)
     (top 458)
     (width 84)
     (caption "OK")
     (isDefault (true))
     (onClick okClick))
   (object :cancelButton Button
-    (left 492)
+    (left 652)
     (top 458)
     (width 84)
     (caption "Cancel")
