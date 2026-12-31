@@ -35,7 +35,7 @@ type
     themeName*: string      ## "dark" or "light": app chrome + terminal palette
     minimapEnabled*: bool   ## the Kate-style overview strip on the right
       ## edge of every terminal pane (thick lines + viewport rectangle)
-    minimapWidth*: int      ## the strip's width in px (6..40)
+    minimapWidth*: int      ## the strip's width in px (6..200)
     highlight*: seq[tuple[pattern, fg: string, bold, italic, underline,
       strike, blink: bool]]
       ## regex -> #rrggbb rules recoloured at paint time (TODO/DOING/DONE and
@@ -140,7 +140,7 @@ proc loadConfig*(path = configPath()): Config =
     result.minimapEnabled =
       root.at(["minimap", "enabled"]).flag(result.minimapEnabled)
     result.minimapWidth =
-      max(6, min(40, root.at(["minimap", "width"]).num(result.minimapWidth)))
+      max(6, min(200, root.at(["minimap", "width"]).num(result.minimapWidth)))
     # (highlight (rule <pattern> <#rrggbb> [bold] [italic] [underline]
     #   [strike] [blink]) ...);
     # no group means the defaults; old files without the style words keep

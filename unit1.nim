@@ -582,7 +582,7 @@ proc startShell*(self: TermPane) =
 
 proc mmWidth*(): float32 =
   ## The minimap strip's width in px (settings: (minimap (width N))).
-  max(6, min(40, appConfig.minimapWidth)).float32
+  max(6, min(200, appConfig.minimapWidth)).float32
 
 proc paintMinimap(self: TermPane, c: Canvas, sTotal, sOff, sLen: int,
     fg, bg: GhosttyColorRgb) =
@@ -604,14 +604,16 @@ proc paintMinimap(self: TermPane, c: Canvas, sTotal, sOff, sLen: int,
   if sTotal <= 0 or self.mmRows.len != sTotal or self.cols <= 0:
     return
   let h = self.height
+  # Row i maps to pixel i * h / total -- the SAME proportional mapping the
+  # viewport frame and mmJumpTo use, so marks, frame and clicks line up.
   # At most one mark per pixel: with more rows than pixels, every `step`
-  # th row is drawn (the strip stays an overview, never a text render).
-  let step = max(1, sTotal div max(1, int(h)))
+  # th row is drawn (ceil, so the step never undershoots the pixel budget).
+  let step = max(1, (sTotal + max(1, int(h)) - 1) div max(1, int(h)))
+  let markH = max(1'f32, h.float32 / sTotal.float32)
   # Default mark colour: the fg dimmed towards the strip bg.
   let dim = rgb((fg.r.int * 3 + sbg.r.int) div 4,
                 (fg.g.int * 3 + sbg.g.int) div 4,
                 (fg.b.int * 3 + sbg.b.int) div 4)
-  var px = 0
   for i in countup(0, sTotal - 1, step):
     let mr = self.mmRows[i]
     if mr.len <= 0: continue
@@ -623,8 +625,7 @@ proc paintMinimap(self: TermPane, c: Canvas, sTotal, sOff, sLen: int,
       rgb(mr.r.int, mr.g.int, mr.b.int)
     else:
       dim
-    c.fillRect(rectF(mmX + 2, px.float32, w, 1), col)
-    inc px
+    c.fillRect(rectF(mmX + 2, i.float32 / sTotal.float32 * h, w, markH), col)
   # Viewport rectangle: where the visible rows sit in the overview.
   let vy = sOff.float32 / sTotal.float32 * h
   let vh = max(3'f32, sLen.float32 / sTotal.float32 * h)

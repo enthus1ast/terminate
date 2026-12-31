@@ -81,7 +81,7 @@
         (top 222)
         (width 72)
         (minValue 6)
-        (maxValue 40)))
+        (maxValue 200)))
     (object :highlightsPage TabSheet
       (caption "&Highlights")
       (object :hlLabel Label

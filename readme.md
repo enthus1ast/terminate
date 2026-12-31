@@ -103,7 +103,7 @@ or the ⚙ button at the right of the status bar.
   colour = the row's dominant foreground colour, shell-prompt rows highlighted
 - A rectangle marks the visible viewport; click or drag the strip to jump
 - Can be turned off in Settings → General ("Show minimap") and its width
-  configured there too ("Minimap width", 6–40 px, default 14);
+  configured there too ("Minimap width", 6–200 px, default 14);
   persisted as `(minimap (enabled ...) (width N))` in config.nif
 
 **Layout Management:**
