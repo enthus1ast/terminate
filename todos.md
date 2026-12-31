@@ -99,7 +99,7 @@
   (fg/bg + a base16-light ANSI palette via GHOSTTY_TERMINAL_OPT_COLOR_
   PALETTE, 256-ramp untouched), instantly and persisted as (theme (name
   "dark")) in config.nif
-  TODO later: tinted-theming schemes (https://github.com/tinted-theming/
+  TODO LATER: tinted-theming schemes (https://github.com/tinted-theming/
   tinted-terminal) as (theme (name ...)) values
 - DONE Scroll speed configurable (Wheel speed in the settings dialog,
   (scroll (speed N)) in config.nif, 1..20 lines per notch)
@@ -127,5 +127,5 @@
 - DONE add shortcut F11 for fullscreen
 - TODO Create buttons via nif to eg write something in the terminal
     
-- TODO (later) also a regex for #rgb and #rrggbb 
+- TODO (LATER) also a regex for #rgb and #rrggbb 
 - TODO add to #settings: run command on every new terminal (eg tmux)
