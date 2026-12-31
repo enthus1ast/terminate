@@ -77,13 +77,13 @@ or the ⚙ button at the right of the status bar.
 - Panes are separated by thin resize handles
 - Vertical resize bars and horizontal resize bars control pane sizes
 - Drag resize handles to reposition panes dynamically
-- Split Auto creates an optimal 4-way layout when needed
+- TODO Split Auto creates an optimal 4-way layout when needed
 
 **Window Management:**
 - Tab bar at the top of the window displays all open tabs
-- Each tab shows: username, hostname, and window size (e.g., "david@gaxxl: ~ 38x24")
+- Each tab shows: username, hostname
 - Click a tab to switch to that terminal window
-- Tabs can be reordered with Ctrl+Shift+PageUp/Down
+- TODO Tabs can be reordered with Ctrl+Shift+PageUp/Down 
 - Close tabs to remove them from the tab bar
 
 **Styling:**
@@ -100,8 +100,8 @@ or the ⚙ button at the right of the status bar.
 **Layout Management:**
 - Drag and drop to rearrange panes
 - Split panels horizontally or vertically
-- Automatic layout optimization with Split Auto
-- Custom layouts managed through "Layouts..." menu item
+- TODO Automatic layout optimization with Split Auto 
+- TODO Custom layouts managed through "Layouts..." menu item 
 
 
 references ~/projects/ghostling — minimal C terminal demo using libghostty (single file)
