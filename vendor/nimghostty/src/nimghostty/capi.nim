@@ -586,10 +586,30 @@ proc ghostty_terminal_grid_ref*(terminal: GhosttyTerminal,
 proc ghostty_grid_ref_cell*(gref: ptr GhosttyGridRef,
                             outCell: ptr uint64): GhosttyResult {.importc.}
 
+proc ghostty_grid_ref_row*(gref: ptr GhosttyGridRef,
+                           outRow: ptr uint64): GhosttyResult {.importc.}
+
+proc ghostty_grid_ref_style*(gref: ptr GhosttyGridRef,
+    outStyle: ptr GhosttyStyle): GhosttyResult {.importc.}
+
 ## ghostty/vt/screen.h: GHOSTTY_CELL_DATA_* keys for ghostty_cell_get.
 const
+  cellDataCodepoint* = 1'i32       ## output: uint32 (0 when empty)
   cellDataWide* = 3'i32            ## output: cint holding a GhosttyCellWide
+  cellDataHasText* = 4'i32         ## output: bool
   cellDataHasHyperlink* = 7'i32    ## output: bool
+
+## ghostty/vt/screen.h: GHOSTTY_ROW_DATA_* keys for ghostty_row_get.
+const
+  rowDataWrap* = 1'i32             ## output: bool (soft-wrapped)
+    ## NOTE: rowDataGrapheme (3) exists but answers false for every row in
+    ## this build — do not use it to detect content; use per-cell HAS_TEXT.
+  rowDataStyled* = 4'i32           ## output: bool (may false-positive)
+  rowDataSemanticPrompt* = 6'i32   ## output: cint (0 none, 1 prompt,
+    ## 2 continuation)
+
+proc ghostty_row_get*(row: uint64, data: cint,
+                      outValue: pointer): GhosttyResult {.importc.}
 
 proc ghostty_cell_get*(cell: uint64, data: cint,
                        outValue: pointer): GhosttyResult {.importc.}

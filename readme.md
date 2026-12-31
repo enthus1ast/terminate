@@ -64,8 +64,8 @@ Dropping files onto a terminal inserts their paths at the pane under the
 pointer, shell-quoted when they contain special characters, as if typed.
 
 Everything else is forwarded to the shell in the focused terminal.
-Settings — font size, cursor blink, scrollback, scroll speed, theme (the
-"General" page) and the highlight rules (the "Highlights" page: TODO/DOING/
+Settings — font size, cursor blink, scrollback, scroll speed, theme, minimap
+(toggle + width), the "General" page) and the highlight rules (the "Highlights" page: TODO/DOING/
 DONE recoloured by regex, each rule with a colour picker and bold/italic/
 underline/strike/blink checkboxes) — are edited in the settings dialog, opened with `Ctrl+,`
 or the ⚙ button at the right of the status bar.
@@ -96,6 +96,15 @@ or the ⚙ button at the right of the status bar.
 - Scrollbar toggles on/off (checked by default in UI)
 - Visible when showing scrollbar is enabled
 - Scrollbar can be resized to adjust its width
+
+**Minimap:**
+- Kate-style overview strip on the right edge of each terminal pane
+- Every scrollback row is drawn as a 1px mark: length = content width,
+  colour = the row's dominant foreground colour, shell-prompt rows highlighted
+- A rectangle marks the visible viewport; click or drag the strip to jump
+- Can be turned off in Settings → General ("Show minimap") and its width
+  configured there too ("Minimap width", 6–40 px, default 14);
+  persisted as `(minimap (enabled ...) (width N))` in config.nif
 
 **Layout Management:**
 - Drag and drop to rearrange panes

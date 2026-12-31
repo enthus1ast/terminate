@@ -108,7 +108,14 @@
 - DONE close terminate when the last terminal is closed (closing a panel now
   also moves focus to a remaining one instead of losing it)
 - TODO create "omni bar" with all commands commands "ctrl + shift + p"
-- TODO make a "minimap" scroll bar
+- DONE Kate-style "minimap": a strip on the pane's right edge showing every
+  scrollback row as a 1px mark (length = content width, colour = the row's
+  dominant foreground, shell-prompt rows highlighted) plus a rectangle around
+  the visible viewport; click or drag it to jump. Toggle in the settings
+  dialog ("Show minimap", (minimap (enabled ...)) in config.nif) and width
+  configurable 6..40 px ("Minimap width", (minimap (width N)), default 14)
+  NOTE: libghostty-vt's GHOSTTY_ROW_DATA_GRAPHEME answers false for every row
+  in this build, so "row has content" is decided by per-cell HAS_TEXT sampling
 - DONE ctrl up down left right should directly activate the given terminal, currently it just activate the tab
 - DONE ctrl + scroll should zoom (per terminal, like Ctrl+= / Ctrl+-)
 - DONE on selection the characters "wiggle" (rounding): painting split the

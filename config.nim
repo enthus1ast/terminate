@@ -33,6 +33,9 @@ type
     scrollSpeed*: int       ## scrollback lines per wheel notch (touchpads
       ## fire many small notches, so 1 can feel right where 3 used to)
     themeName*: string      ## "dark" or "light": app chrome + terminal palette
+    minimapEnabled*: bool   ## the Kate-style overview strip on the right
+      ## edge of every terminal pane (thick lines + viewport rectangle)
+    minimapWidth*: int      ## the strip's width in px (6..40)
     highlight*: seq[tuple[pattern, fg: string, bold, italic, underline,
       strike, blink: bool]]
       ## regex -> #rrggbb rules recoloured at paint time (TODO/DOING/DONE and
@@ -45,6 +48,8 @@ const
   defaultScrollbackLines* = 10_000
   defaultScrollSpeed* = 3
   defaultThemeName* = "dark"
+  defaultMinimap* = true
+  defaultMinimapWidth* = 14
   defaultHighlightRules*: seq[tuple[pattern, fg: string, bold, italic,
       underline, strike, blink: bool]] = @[
     (pattern: "TODO", fg: "#d75f5f", bold: false, italic: false,
@@ -59,6 +64,8 @@ proc defaultConfig*(): Config =
          scrollbackLines: defaultScrollbackLines,
          scrollSpeed: defaultScrollSpeed,
          themeName: defaultThemeName,
+         minimapEnabled: defaultMinimap,
+         minimapWidth: defaultMinimapWidth,
          highlight: defaultHighlightRules)
 
 var appConfig* = defaultConfig()
@@ -130,6 +137,10 @@ proc loadConfig*(path = configPath()): Config =
       max(1, min(20, root.at(["scroll", "speed"]).num(result.scrollSpeed)))
     let theme = root.at(["theme", "name"]).str(result.themeName)
     result.themeName = if theme == "light": "light" else: "dark"
+    result.minimapEnabled =
+      root.at(["minimap", "enabled"]).flag(result.minimapEnabled)
+    result.minimapWidth =
+      max(6, min(40, root.at(["minimap", "width"]).num(result.minimapWidth)))
     # (highlight (rule <pattern> <#rrggbb> [bold] [italic] [underline]
     #   [strike] [blink]) ...);
     # no group means the defaults; old files without the style words keep
@@ -217,6 +228,9 @@ proc saveConfig*(c: Config, path = configPath()): bool =
     outp.add "  (scrollback\n    (lines " & $c.scrollbackLines & "))\n"
     outp.add "  (scroll\n    (speed " & $c.scrollSpeed & "))\n"
     outp.add "  (theme\n    (name \"" & c.themeName & "\"))\n"
+    outp.add "  (minimap\n    (enabled " &
+      (if c.minimapEnabled: "true" else: "false") & ")\n"
+    outp.add "    (width " & $c.minimapWidth & "))\n"
     if c.highlight.len > 0:
       outp.add "  (highlight#Regex patterns recoloured at paint time, " &
         "plus optional bold/italic/underline/strike/blink style words.#\n"

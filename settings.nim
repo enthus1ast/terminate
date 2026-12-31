@@ -114,6 +114,8 @@ proc loadFrom*(self: SettingsForm, c: Config) =
     self.themeCombo.add "Dark"
     self.themeCombo.add "Light"
   self.themeCombo.text = if c.themeName == "light": "Light" else: "Dark"
+  self.miniCheck.checked = c.minimapEnabled
+  self.mmWidthEdit.value = c.minimapWidth
   # The highlight rows are dynamic: rebuild them from the config.
   for r in hlRows:
     r.edit.free()
@@ -136,7 +138,9 @@ proc collect*(self: SettingsForm): Config =
          scrollbackLines: self.scrollbackEdit.value,
          scrollSpeed: self.speedEdit.value,
          themeName: (if self.themeCombo.text == "Light": "light"
-                     else: "dark"))
+                     else: "dark"),
+         minimapEnabled: self.miniCheck.checked,
+         minimapWidth: self.mmWidthEdit.value)
   for r in hlRows:
     let pat = r.edit.text.strip()
     if pat.len > 0 and not result.highlight.anyIt(it.pattern == pat):

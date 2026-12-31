@@ -83,6 +83,13 @@ const
 # --------------------------------------------------------------- TermPane
 
 type
+  MmRow = object
+    ## One minimap cache entry: a screen row's content width and dominant
+    ## colour ("thick line" in the strip, no text is rendered).
+    len: int16        ## content width in columns, 0 = blank row
+    r, g, b: uint16   ## line colour (0,0,0 = unset: paint dimmed fg)
+    prompt: bool      ## shell prompt row (painted in the full fg colour)
+
   TermPane* = ref object of PaintBox
     ## One terminal surface: libghostty-vt does the emulation, this paints
     ## it and forwards the keyboard to the shell. A custom class (formload
@@ -114,6 +121,12 @@ type
     childPid: cint      # child behind the PTY, for SIGWINCH on resize
     exited: bool
     sbDrag: bool        # dragging the scrollbar thumb
+    mmDrag: bool        # dragging on the minimap (viewport jump)
+    mmRows: seq[MmRow]  # minimap cache: one entry per screen row
+    mmTotal: int        # scrollbar total the cache was built for
+    mmCols: int         # column count the cache was built with
+    mmDirty: bool       # the terminal got writes since the last build
+    mmBuilt: float64    # epochTime() of the last cache build
     selG: SelectionGesture   # mouse-gesture state for text selection
     sel: GhosttySelection    # latest selection snapshot (kept for copying)
     hasSel: bool
@@ -234,7 +247,8 @@ proc copySel*(self: TermPane) =
     if self.onCopy != nil:
       self.onCopy(self, text.len)
 
-const SbarW* = 10'f32  # scrollbar width in px (hit area and drawing)
+const
+  SbarW* = 10'f32  # scrollbar width in px (hit area and drawing)
 
 proc sbThumb*(self: TermPane, total, offset, len: int):
               tuple[h, y: float32] =
@@ -253,6 +267,105 @@ proc sbSetOffset*(self: TermPane, offset: int) =
   self.term.scrollViewport(scrollViewportRow, row = max(0, offset))
   self.redraw = true
   self.invalidate()
+
+proc mmJumpTo*(self: TermPane, y: float32) =
+  ## Minimap click/drag: centre the viewport on the row under the pointer.
+  if self.term == nil or self.height <= 0: return
+  let (sTotal, _, sLen) = self.term.scrollbar
+  if sTotal <= 0: return
+  let frac = clamp(y / self.height, 0'f32, 1'f32)
+  let top = clamp(int(frac * sTotal.float32 - sLen.float32 / 2),
+                  0, max(0, sTotal - sLen))
+  self.sbSetOffset(top)
+
+proc mmScreenPt(x: uint16, y: uint32): GhosttyPoint =
+  ## A "full screen including scrollback" point: y = 0 is the oldest
+  ## scrollback row — the same row space as the scrollbar's offset.
+  result.tag = pointTagScreen
+  result.value.coordinate.x = x
+  result.value.coordinate.y = y
+
+proc mmRebuild(self: TermPane) =
+  ## Rebuild the minimap's row cache: one entry per screen row (scrollback
+  ## + active area), sampled over ~16 cells for the content width and a
+  ## representative foreground colour. Runs from paint, THROTTLED (see
+  ## paintMinimap); a full scan measures ~10 ms for 10k rows, so 4 Hz is
+  ## cheap even with a long history.
+  ##
+  ## Blank rows are found by the samples themselves: libghostty-vt's
+  ## GHOSTTY_ROW_DATA_GRAPHEME answers false for every row in this build,
+  ## so the row query cannot say "has content" — the per-cell HAS_TEXT can.
+  self.mmDirty = false
+  self.mmBuilt = epochTime()
+  self.mmCols = self.cols
+  let (sTotal, _, _) = self.term.scrollbar
+  self.mmTotal = sTotal
+  self.mmRows.setLen(sTotal)
+  if sTotal <= 0 or self.cols <= 0: return
+  let cols = self.cols
+  let step = max(1, cols div 16)
+  var keys: array[2, cint] = [cellDataCodepoint.cint, cellDataHasText.cint]
+  for y in 0 ..< sTotal:
+    var gr: GhosttyGridRef
+    if ghostty_terminal_grid_ref(self.term.handle,
+        mmScreenPt(0, y.uint32), addr gr) != ghosttySuccess:
+      continue
+    # Semantic prompt state (OSC 133) for the prompt-coloured marks; the
+    # sampling below decides whether the row has content at all.
+    var rw: uint64 = 0
+    var semantic = 0'i32
+    if ghostty_grid_ref_row(addr gr, addr rw) == ghosttySuccess:
+      discard ghostty_row_get(rw, rowDataSemanticPrompt, addr semantic)
+    var lastX = -1
+    var haveCol = false
+    var cr, cg, cb = 0'u16
+    var sx = 0
+    while sx < cols:
+      var g2: GhosttyGridRef
+      var have = true
+      if sx > 0:
+        have = ghostty_terminal_grid_ref(self.term.handle,
+            mmScreenPt(sx.uint16, y.uint32), addr g2) == ghosttySuccess
+      if have:
+        let refp = (if sx == 0: addr gr else: addr g2)
+        var cell: uint64 = 0
+        if ghostty_grid_ref_cell(refp, addr cell) == ghosttySuccess:
+          var cp: uint32 = 0
+          var ht = false
+          var vals: array[2, pointer] = [cast[pointer](addr cp),
+                                         cast[pointer](addr ht)]
+          var written: csize_t = 0
+          if ghostty_cell_get_multi(cell, 2, addr keys[0], addr vals[0],
+              addr written) == ghosttySuccess and ht:
+            lastX = sx
+            if not haveCol:
+              # First styled cell's fg wins as the row's colour; palette
+              # entries go through the live palette snapshot.
+              var st: GhosttyStyle
+              if ghostty_grid_ref_style(refp, addr st) == ghosttySuccess:
+                case GhosttyStyleColorTag(st.fgColor.tag)
+                of styleColorRgb:
+                  haveCol = true
+                  cr = st.fgColor.value.rgb.r.uint16
+                  cg = st.fgColor.value.rgb.g.uint16
+                  cb = st.fgColor.value.rgb.b.uint16
+                of styleColorPalette:
+                  let e = self.pal[st.fgColor.value.palette.int]
+                  haveCol = true
+                  cr = e.r.uint16
+                  cg = e.g.uint16
+                  cb = e.b.uint16
+                else: discard
+      sx += step
+    if lastX < 0: continue   # blank row: no mark
+    let mr = addr self.mmRows[y]
+    mr.len = int16(min(cols, lastX + step))
+    mr.r = cr
+    mr.g = cg
+    mr.b = cb
+    # An unstyled prompt row still gets a mark: shell prompts are the
+    # structure the minimap is most useful for.
+    mr.prompt = not haveCol and semantic != 0
 
 proc scrollBy*(self: TermPane, rows: int) =
   ## Scroll the scrollback viewport by `rows` (negative = back into the
@@ -455,6 +568,7 @@ proc startShell*(self: TermPane) =
       else:
         self2.term.write(buf.toOpenArray(0, n - 1))
         self2.redraw = true
+        self2.mmDirty = true   # the minimap's row cache went stale
         self2.invalidate())
     # The owner wires ownerExit so a dead shell removes its panel through the
     # same path as Ctrl+W (close + removePanel), instead of merely detaching.
@@ -465,6 +579,58 @@ proc startShell*(self: TermPane) =
       self2.cursorOn = not self2.cursorOn
       self2.invalidate()
     self.blink.enabled = appConfig.cursorBlink
+
+proc mmWidth*(): float32 =
+  ## The minimap strip's width in px (settings: (minimap (width N))).
+  max(6, min(40, appConfig.minimapWidth)).float32
+
+proc paintMinimap(self: TermPane, c: Canvas, sTotal, sOff, sLen: int,
+    fg, bg: GhosttyColorRgb) =
+  ## The Kate-style overview strip on the pane's right edge: every screen
+  ## row as a 1px mark (length = content width, colour = the row's dominant
+  ## fg), plus a rectangle around the visible viewport. The row cache is
+  ## rebuilt here, throttled to ~4 Hz (a full scrollback scan is far too
+  ## heavy per frame); the viewport rectangle is drawn straight from the
+  ## scrollbar, so scrolling stays smooth between rebuilds.
+  if (self.mmRows.len != sTotal or self.mmCols != self.cols or
+      self.mmDirty) and
+      (self.mmBuilt == 0 or epochTime() - self.mmBuilt >= 0.25):
+    self.mmRebuild()
+  let mmX = self.width - mmWidth()
+  # Strip background: the terminal bg darkened, with a hairline separator.
+  let sbg = rgb(bg.r.int * 7 div 10, bg.g.int * 7 div 10, bg.b.int * 7 div 10)
+  c.fillRect(rectF(mmX, 0, mmWidth(), self.height), sbg)
+  c.fillRect(rectF(mmX, 0, 1, self.height), self.theme.borderStrong)
+  if sTotal <= 0 or self.mmRows.len != sTotal or self.cols <= 0:
+    return
+  let h = self.height
+  # At most one mark per pixel: with more rows than pixels, every `step`
+  # th row is drawn (the strip stays an overview, never a text render).
+  let step = max(1, sTotal div max(1, int(h)))
+  # Default mark colour: the fg dimmed towards the strip bg.
+  let dim = rgb((fg.r.int * 3 + sbg.r.int) div 4,
+                (fg.g.int * 3 + sbg.g.int) div 4,
+                (fg.b.int * 3 + sbg.b.int) div 4)
+  var px = 0
+  for i in countup(0, sTotal - 1, step):
+    let mr = self.mmRows[i]
+    if mr.len <= 0: continue
+    let w = max(2'f32, (mmWidth() - 4).float32 * mr.len.float32 /
+                       self.cols.float32)
+    let col = if mr.prompt:
+      rgb(fg.r.int, fg.g.int, fg.b.int)
+    elif mr.r.uint32 + mr.g.uint32 + mr.b.uint32 > 0:
+      rgb(mr.r.int, mr.g.int, mr.b.int)
+    else:
+      dim
+    c.fillRect(rectF(mmX + 2, px.float32, w, 1), col)
+    inc px
+  # Viewport rectangle: where the visible rows sit in the overview.
+  let vy = sOff.float32 / sTotal.float32 * h
+  let vh = max(3'f32, sLen.float32 / sTotal.float32 * h)
+  c.frameRect(rectF(mmX + 1.5'f32, vy + 0.5'f32, mmWidth() - 3.5'f32,
+                    min(vh, h - vy - 1'f32)),
+              rgb(220, 220, 220), 1)
 
 method paint(self: TermPane, c: Canvas) =
   if self.term == nil: return
@@ -817,16 +983,21 @@ method paint(self: TermPane, c: Canvas) =
                      rgb(def.bg.r.int, def.bg.g.int, def.bg.b.int),
                      taLeft, vaCenter, wrap = false, ellipsis = false)
 
-  # Scrollbar: visible position in the scrollback while there is history.
+  # Scrollbar + minimap share the right edge: with the minimap enabled the
+  # scrollbar moves to the left of the strip.
+  let mmOn = appConfig.minimapEnabled and self.master >= 0
+  let sbX = self.width - (if mmOn: mmWidth() else: 0'f32) - SbarW
   if self.term != nil and self.master >= 0:
     let (sTotal, sOff, sLen) = self.term.scrollbar
     if sTotal > sLen:
       let (th, ty) = self.sbThumb(sTotal, sOff, sLen)
-      c.fillRect(rectF(self.width - SbarW, 0, SbarW, self.height),
+      c.fillRect(rectF(sbX, 0, SbarW, self.height),
                  rgb(16, 18, 20))  # track
-      c.fillRect(rectF(self.width - SbarW + 1, ty + 1,
+      c.fillRect(rectF(sbX + 1, ty + 1,
                        SbarW - 2, max(4'f32, th - 2)),
                  rgb(96, 100, 106))  # thumb
+    if mmOn:
+      self.paintMinimap(c, sTotal, sOff, sLen, def.fg, def.bg)
 
   # A subtle border so the extent of every pane is obvious next to the
   # split gaps.
@@ -944,7 +1115,13 @@ proc newTermPane*(parent: Container = nil): TermPane =
       self.mBtn = gbtn(button)
       return
     if button != mbLeft: return
-    if x >= self.width - SbarW:
+    # Minimap: the rightmost strip (when enabled) jumps the viewport.
+    if appConfig.minimapEnabled and x >= self.width - mmWidth():
+      self.mmDrag = true
+      self.mmJumpTo(y)
+      return
+    let sbX = self.width - (if appConfig.minimapEnabled: mmWidth() else: 0'f32) - SbarW
+    if x >= sbX:
       let (sTotal, _, sLen) = self.term.scrollbar
       if sTotal > sLen:
         self.sbDrag = true
@@ -982,7 +1159,9 @@ proc newTermPane*(parent: Container = nil): TermPane =
     self.selDrag = true
 
   self.onMouseMove = proc(sender: Control, shift: ShiftState, x, y: float32) =
-    if self.sbDrag:
+    if self.mmDrag:
+      self.mmJumpTo(y)
+    elif self.sbDrag:
       self.sbDragTo(y)
     elif self.mBtnDown:
       # A button we forwarded is held: keep reporting the drag to the app
@@ -1023,6 +1202,7 @@ proc newTermPane*(parent: Container = nil): TermPane =
   self.onMouseUp = proc(sender: Control, button: MouseButton,
                         shift: ShiftState, x, y: float32) =
     self.sbDrag = false
+    self.mmDrag = false
     if self.mBtnDown:
       self.mBtnDown = false
       discard self.mouseSeq(mouseActionRelease, self.mBtn, modsOf(shift), x, y)
