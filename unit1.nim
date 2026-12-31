@@ -432,6 +432,12 @@ proc startShell*(self: TermPane) =
       if data.len > 0 and self2.master >= 0:
         discard writeFd(self2.master,
           cast[pointer](unsafeAddr data[0]), data.len.csize_t))
+    # OSC 0/1/2 (xterm: `ESC ] 0|2 ; title BEL`): the shell or vim/vttest set
+    # the title; the tab (the dock panel's caption) follows it.
+    self.term.onTitleChanged(proc(title: string) =
+      if title.len > 0:
+        let panel = self2.panelOf()
+        if panel != nil: panel.caption = title)
 
     self.watch = watchFd(master, proc() =
       var buf = newSeq[uint8](65536)

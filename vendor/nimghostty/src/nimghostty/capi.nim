@@ -324,6 +324,8 @@ const
 const
   terminalOptUserdata* = 1 ## GHOSTTY_TERMINAL_OPT_USERDATA
   terminalOptWritePty* = 2 ## GHOSTTY_TERMINAL_OPT_WRITE_PTY
+  terminalOptTitleChanged* = 6 ## GHOSTTY_TERMINAL_OPT_TITLE_CHANGED
+  terminalDataTitle* = 12 ## GHOSTTY_TERMINAL_DATA_TITLE
   terminalOptColorForeground* = 12 ## GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND
   terminalOptColorBackground* = 13 ## GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND
   terminalOptColorPalette* = 15 ## GHOSTTY_TERMINAL_OPT_COLOR_PALETTE
@@ -333,6 +335,10 @@ type
                                     userdata: pointer,
                                     data: ptr uint8,
                                     len: csize_t) {.cdecl.}
+  # The title callback carries no string: read it back inside the callback
+  # with ghostty_terminal_get(terminal, terminalDataTitle, ...).
+  GhosttyTerminalTitleChangedFn* = proc(terminal: GhosttyTerminal,
+                                        userdata: pointer) {.cdecl.}
 
 # ---------------------------------------------------------------- functions
 

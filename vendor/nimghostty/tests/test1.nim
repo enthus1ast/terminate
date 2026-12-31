@@ -106,3 +106,29 @@ suite "key encoder":
     let ke = newKeyEncoder()
     check ke.encode(t, keyA) == ""
     check ke.encode(t, keyUnidentified) == ""
+
+suite "window title (OSC 0/2)":
+  test "title read back after OSC 2":
+    let t = newTerminal(20, 3)
+    check t.title == ""
+    t.write("\x1b]2;hello title\x07")   # BEL-terminated
+    check t.title == "hello title"
+    t.write("\x1b]0;osc zero\x1b\\")    # ST-terminated, OSC 0
+    check t.title == "osc zero"
+
+  test "title changed callback":
+    let t = newTerminal(20, 3)
+    var fired = ""
+    var hits = 0
+    t.onTitleChanged(proc(title: string) = fired = title; inc hits)
+    t.write("\x1b]2;first\x07")
+    check fired == "first"
+    check hits == 1
+    t.write("\x1b]2;second\x07")
+    check fired == "second"
+    check hits == 2
+    t.onTitleChanged(nil)               # removing works
+    t.write("\x1b]2;ignored\x07")
+    check fired == "second"
+    check hits == 2
+    check t.title == "ignored"          # the state itself still tracks it

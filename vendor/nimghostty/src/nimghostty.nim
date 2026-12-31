@@ -31,6 +31,9 @@ type
   ## Callback for data the terminal wants to send back to the PTY
   ## (device status replies, cursor position reports, ...).
 
+  TitleChangedFn* = proc(title: string) {.closure.}
+  ## Callback for the window title set by escape sequences (OSC 0/2).
+
   Cell* = object
     ## One rendered cell from a `RenderState` frame.
     text*: string          ## grapheme cluster ("" for empty cells)
@@ -52,10 +55,12 @@ type
   KeyEncoder* = ref KeyEncoderObj
 
 var ptyCallbacks = initTable[pointer, PtyWriteFn]()
+var titleCallbacks = initTable[pointer, TitleChangedFn]()
 
 proc `=destroy`*(t: var TerminalObj) =
   if t.h != nil:
     ptyCallbacks.del(t.h)
+    titleCallbacks.del(t.h)
     ghostty_terminal_free(t.h)
     t.h = nil
 
@@ -86,11 +91,29 @@ proc check*(res: GhosttyResult, op = "libghostty-vt call") =
     raise newException(GhosttyError,
       op & " failed with code " & $res)
 
+proc borrowStr(s: GhosttyString): string =
+  ## A borrowed C string as a Nim string ("" when empty).
+  if s.len == 0 or s.data == nil:
+    return ""
+  result = newString(int(s.len))
+  copyMem(addr result[0], s.data, s.len)
+
 proc cWritePty(terminal: GhosttyTerminal, userdata: pointer,
                data: ptr uint8, len: csize_t) {.cdecl.} =
   let cb = ptyCallbacks.getOrDefault(userdata)
   if cb != nil and data != nil and len > 0:
     cb(cast[ptr UncheckedArray[byte]](data).toOpenArray(0, int(len) - 1))
+
+proc cTitleChanged(terminal: GhosttyTerminal, userdata: pointer) {.cdecl.} =
+  # The C callback carries no string; the new title is read back from the
+  # terminal itself (the borrowed pointer is only valid until the next
+  # mutating call, which is exactly until the callback returns).
+  let cb = titleCallbacks.getOrDefault(userdata)
+  if cb != nil:
+    var s: GhosttyString
+    if ghostty_terminal_get(terminal, terminalDataTitle, addr s) ==
+        ghosttySuccess:
+      cb(borrowStr(s))
 
 # ---------------------------------------------------------------- Terminal
 
@@ -213,6 +236,26 @@ proc onWritePty*(t: Terminal, cb: PtyWriteFn) =
     ptyCallbacks[t.h] = cb
     check ghostty_terminal_set(t.h, terminalOptWritePty,
       cast[pointer](cWritePty)), "ghostty_terminal_set(WRITE_PTY)"
+
+proc title*(t: Terminal): string =
+  ## The window title set by escape sequences (OSC 0/2); "" when unset.
+  ## The returned string is a copy — the library's is borrowed.
+  var s: GhosttyString
+  check ghostty_terminal_get(t.h, terminalDataTitle, addr s),
+    "ghostty_terminal_get(TITLE)"
+  result = borrowStr(s)
+
+proc onTitleChanged*(t: Terminal, cb: TitleChangedFn) =
+  ## Installs (or, with `nil`, removes) the callback fired when a program
+  ## changes the window title with escape sequences (OSC 0/1/2).
+  if cb == nil:
+    titleCallbacks.del(t.h)
+    check ghostty_terminal_set(t.h, terminalOptTitleChanged, nil),
+      "ghostty_terminal_set(TITLE_CHANGED)"
+  else:
+    titleCallbacks[t.h] = cb
+    check ghostty_terminal_set(t.h, terminalOptTitleChanged,
+      cast[pointer](cTitleChanged)), "ghostty_terminal_set(TITLE_CHANGED)"
 
 proc plainText*(t: Terminal, trim = true): string =
   ## Renders the current screen as plain text through the formatter.
