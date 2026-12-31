@@ -13,11 +13,11 @@
   strikethrough (bit 6), inverse (bit 4: effective fg/bg swap), invisible
   (bit 5: no glyph), blink (bit 3: toggles with the caret-blink phase, like
   xterm/vte use one rate for slow and rapid)
-- DONE OSC 8 hyperlinks: underlined while painting, Ctrl+click opens them
+- DONE OSC 8 hyperlinks: underlined only while hovered, Ctrl+click opens them
   (xdg-open), hovering shows the URI in the status bar (cleared when the
   pointer leaves the link)
 - DONE bare URLs echoed WITHOUT OSC 8 (`echo https://example.com`) are
-  auto-detected the same way: underlined, Ctrl+click opens, hover shows the
+  auto-detected the same way: underlined only while hovered, Ctrl+click opens, hover shows the
   URL in the status bar (findUrls: http(s):// up to whitespace/quotes,
   trailing punctuation trimmed; click/hover resolve via the last render
   state)

@@ -125,6 +125,8 @@ type
     onCopy*: proc(self: TermPane, n: int)  # owner notes the copy (status bar)
     onHoverUri*: proc(self: TermPane, uri: string)  # hovered OSC 8 link
     hoverUri: string  # last URI reported to onHoverUri ("" = none)
+    hoverRow: int = -1  # viewport row the hovered link sits on (-1 = none);
+      # the link is underlined only while the pointer is on it
     ownerExit*: proc(self: TermPane)  # the shell died: owner closes the panel
 
 method canFocus*(p: TermPane): bool = p.isVisible and p.isEnabled
@@ -556,6 +558,10 @@ method paint(self: TermPane, c: Canvas) =
   for (y, cells) in self.rs.rows:
     if y >= self.rows.uint16: break
     let top = y.float32 * self.cellH
+    # Links are underlined only while hovered: on the hovered row a segment
+    # is underlined when its own URI is the one under the pointer (a row may
+    # hold several distinct links).
+    let hoverHere = self.hoverUri.len > 0 and y.int == self.hoverRow
     var selX0 = -1
     var selX1 = -1
     for r in selRanges:
@@ -635,7 +641,8 @@ method paint(self: TermPane, c: Canvas) =
             c.textRect(g, self.mono,
               rectF(xw, top, ww, self.cellH), fgw,
               taCenter, vaCenter, wrap = false, ellipsis = false)
-        if linkArr[i]:
+        if linkArr[i] and hoverHere and
+            self.term.hyperlinkURI(i, y.int) == self.hoverUri:
           c.fillRect(rectF(xw, top + self.cellH - 2, ww, 1), fgw)
         # The cell after a wide glyph is its spacer tail (empty) unless the
         # line wrapped mid-glyph; only skip it when it carries no text.
@@ -723,24 +730,29 @@ method paint(self: TermPane, c: Canvas) =
         if (st.flags and 64'u16) != 0:
           let sw = (j - i).float32 * self.cellW
           c.fillRect(rectF(x, top + self.cellH.float32 / 2, sw, 1), fg)
-        # OSC 8 hyperlink: a 1px underline in the text colour under every
-        # linked cell of the run (consecutive ones merged into segments).
-        var k3 = i
-        while k3 < j:
-          if linkArr[k3]:
-            var m3 = k3 + 1
-            while m3 < j and linkArr[m3]:
-              inc m3
-            c.fillRect(rectF(k3.float32 * self.cellW, top + self.cellH - 2,
-              (m3 - k3).float32 * self.cellW, 1), fg)
-            k3 = m3
-          else:
-            inc k3
-        # Bare URLs the app echoed without OSC 8 get the same underline:
-        # map each match's character range back onto the run's cells.
-        let urls = findUrls(run)
-        if urls.len > 0:
+        # OSC 8 hyperlink: a 1px underline in the text colour under the
+        # hovered link's cells of the run (consecutive ones merged into
+        # segments); no underline otherwise.
+        if hoverHere:
+          var k3 = i
+          while k3 < j:
+            if linkArr[k3] and self.term.hyperlinkURI(k3, y.int) ==
+                self.hoverUri:
+              var m3 = k3 + 1
+              while m3 < j and linkArr[m3] and self.term.hyperlinkURI(m3,
+                  y.int) == self.hoverUri:
+                inc m3
+              c.fillRect(rectF(k3.float32 * self.cellW, top + self.cellH - 2,
+                (m3 - k3).float32 * self.cellW, 1), fg)
+              k3 = m3
+            else:
+              inc k3
+          # Bare URLs the app echoed without OSC 8 get the underline the
+          # same way — only for the URL under the pointer: map the match's
+          # character range back onto the run's cells.
+          let urls = findUrls(run)
           for (a, b) in urls:
+            if run[a .. b - 1] != self.hoverUri: continue
             var ca = i
             while ca + 1 < j and roff[ca + 1 - i] <= a: inc ca
             var cb = i
@@ -975,13 +987,24 @@ proc newTermPane*(parent: Container = nil): TermPane =
       discard self.mouseSeq(mouseActionMotion, mouseButtonUnknown,
         modsOf(shift), x, y)
       # Show the URI under the pointer (OSC 8 or a bare URL) in the
-      # owner's status bar.
+      # owner's status bar, and underline it while hovered.
       let (col, row) = self.cellAt(x, y)
       var uri = self.term.hyperlinkURI(col, row)
       if uri.len == 0: uri = self.urlAtCell(col, row)
-      if uri != self.hoverUri:
+      let rowH = (if uri.len > 0: row else: -1)
+      if uri != self.hoverUri or rowH != self.hoverRow:
         self.hoverUri = uri
+        self.hoverRow = rowH
+        self.invalidate()   # the underline moved on or off
         if self.onHoverUri != nil: self.onHoverUri(self, uri)
+
+  self.onMouseLeave = proc(sender: Control) =
+    # The pointer left the pane: no hover, no underline.
+    if self.hoverUri.len > 0 or self.hoverRow >= 0:
+      self.hoverUri = ""
+      self.hoverRow = -1
+      self.invalidate()
+      if self.onHoverUri != nil: self.onHoverUri(self, "")
 
   self.onMouseUp = proc(sender: Control, button: MouseButton,
                         shift: ShiftState, x, y: float32) =

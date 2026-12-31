@@ -1,5 +1,7 @@
 # terminate
 
+![terminate](assets/terminate.jpeg)
+
 - Terminator style terminal emulator
 - written in nim
 - with nimvcl + NimRAD 
