@@ -580,6 +580,13 @@ proc startShell*(self: TermPane) =
       self2.invalidate()
     self.blink.enabled = appConfig.cursorBlink
 
+proc mmActive*(self: TermPane): bool =
+  ## Whether the minimap strip is shown right now: enabled in settings, a
+  ## live terminal, and NOT the alternate screen — vim/htop/less own the
+  ## whole viewport there and have no scrollback to overview.
+  appConfig.minimapEnabled and self.master >= 0 and
+    self.term != nil and not self.term.altScreen
+
 proc mmWidth*(): float32 =
   ## The minimap strip's width in px (settings: (minimap (width N))).
   max(6, min(200, appConfig.minimapWidth)).float32
@@ -986,7 +993,7 @@ method paint(self: TermPane, c: Canvas) =
 
   # Scrollbar + minimap share the right edge: with the minimap enabled the
   # scrollbar moves to the left of the strip.
-  let mmOn = appConfig.minimapEnabled and self.master >= 0
+  let mmOn = self.mmActive
   let sbX = self.width - (if mmOn: mmWidth() else: 0'f32) - SbarW
   if self.term != nil and self.master >= 0:
     let (sTotal, sOff, sLen) = self.term.scrollbar
@@ -1117,11 +1124,11 @@ proc newTermPane*(parent: Container = nil): TermPane =
       return
     if button != mbLeft: return
     # Minimap: the rightmost strip (when enabled) jumps the viewport.
-    if appConfig.minimapEnabled and x >= self.width - mmWidth():
+    if self.mmActive and x >= self.width - mmWidth():
       self.mmDrag = true
       self.mmJumpTo(y)
       return
-    let sbX = self.width - (if appConfig.minimapEnabled: mmWidth() else: 0'f32) - SbarW
+    let sbX = self.width - (if self.mmActive: mmWidth() else: 0'f32) - SbarW
     if x >= sbX:
       let (sTotal, _, sLen) = self.term.scrollbar
       if sTotal > sLen:

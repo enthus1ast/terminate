@@ -402,12 +402,17 @@ const
   terminalOptScrollbackMaxBytes* = 28 ## GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES
   terminalOptScrollbackMaxLines* = 29 ## GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES
   terminalDataScrollbar* = 9 ## GHOSTTY_TERMINAL_DATA_SCROLLBAR
+  terminalDataActiveScreen* = 6 ## GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN
 
 type
   GhosttyTerminalScrollbar* {.bycopy.} = object
     total*: culonglong
     offset*: culonglong
     len*: culonglong
+
+  GhosttyTerminalScreen* {.size: sizeof(cint).} = enum
+    screenPrimary = 0     ## GHOSTTY_TERMINAL_SCREEN_PRIMARY
+    screenAlternate = 1   ## GHOSTTY_TERMINAL_SCREEN_ALTERNATE
 
   GhosttyTerminalScrollViewportTag* {.size: sizeof(cint).} = enum
     scrollViewportTop = 0

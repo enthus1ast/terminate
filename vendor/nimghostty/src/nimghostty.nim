@@ -220,6 +220,14 @@ proc scrollbar*(t: Terminal): tuple[total, offset, len: int] =
     addr sb), "ghostty_terminal_get(SCROLLBAR)"
   (total: int(sb.total), offset: int(sb.offset), len: int(sb.len))
 
+proc altScreen*(t: Terminal): bool =
+  ## True while the alternate screen buffer is active (vim, htop, less ...):
+  ## there is no scrollback to overview, full-screen apps own the viewport.
+  var s: GhosttyTerminalScreen
+  check ghostty_terminal_get(t.h, terminalDataActiveScreen,
+    addr s), "ghostty_terminal_get(ACTIVE_SCREEN)"
+  s == screenAlternate
+
 proc atBottom*(t: Terminal): bool =
   ## True when the viewport shows the active area (end of history).
   let sb = t.scrollbar
