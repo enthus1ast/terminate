@@ -53,6 +53,9 @@ Per-terminal (only when a terminal pane has focus):
 | Rectangle (box) selection | `Ctrl+Shift+drag` |
 | Zoom in / out | `Ctrl+wheel` |
 
+Dropping files onto a terminal inserts their paths at the pane under the
+pointer, shell-quoted when they contain special characters, as if typed.
+
 Everything else is forwarded to the shell in the focused terminal.
 Settings — font size, cursor blink, scrollback, scroll speed, theme (the
 "General" page) and the highlight rules (the "Highlights" page: TODO/DOING/

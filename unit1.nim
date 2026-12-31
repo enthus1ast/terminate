@@ -1177,7 +1177,29 @@ proc activePane(self: MainForm): TermPane =
   if g != nil and g.content of TermPane:
     return TermPane(g.content)
 
-proc focusNeighbor(self: MainForm, dirX, dirY: int) =
+proc paneAtPoint(self: MainForm, pt: PointF): TermPane =
+  ## The terminal under a point in form coordinates (nil when none is there).
+  var c = self.controlAtPoint(pt)
+  while c != nil:
+    if c of TermPane: return TermPane(c)
+    c = c.parent
+  nil
+
+proc shellQuotePath(p: string): string =
+  ## Quote a path for the shell: single-quoted when it holds anything the
+  ## shell would treat specially (spaces, globs, $, ...), so a dropped path
+  ## lands verbatim at the prompt.
+  const special = {' ', '\t', '\n', '\'', '"', '\\', '$', '`', '!', '&', ';',
+                   '|', '<', '>', '(', ')', '*', '?', '[', ']', '{', '}',
+                   '#', '~', '^'}
+  if p.len > 0 and not p.anyIt(it in special): return p
+  result = "'"
+  for ch in p:
+    if ch == '\'': result.add "'\\''"   # end quote, escaped quote, reopen
+    else: result.add ch
+  result.add "'"
+
+proc focusNeighbor(self: MainForm, dirX, dirY: int) = 
   ## Terminator-style Alt+arrow: activate the nearest visible panel in that
   ## direction, preferring the one best aligned with the current pane.
   let cur = self.Dock1.activePanel
@@ -1230,6 +1252,17 @@ proc FormCreate(self: MainForm, sender: Control) =
   pane.startShell()
   self.panels.add self.Shell1
   inc self.shellNo
+
+  # Drag & drop of files: the paths go to the terminal under the pointer as
+  # if typed (quoted when the shell would split them), like other terminal
+  # emulators; dropped on chrome, they go to the active pane.
+  self.onDropFiles = proc(f: Form, files: seq[string]) =
+    var pane = self.paneAtPoint(self.dropPos)
+    if pane == nil: pane = self.activePane()
+    if pane == nil: return
+    var quoted: seq[string] = @[]
+    for pth in files: quoted.add shellQuotePath(pth)
+    pane.sendToPty(quoted.join(" "))
 
   self.Dock1.onActivate = proc(site: DockSite, panel: DockPanel) =
     self.setStatus(panel.caption)

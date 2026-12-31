@@ -22,7 +22,7 @@
 ## The values are grouped so later areas (themes, keybindings, profiles, ...)
 ## can arrive as new groups without disturbing old files: unknown or missing
 ## keys fall back to their defaults. Parsing is openparser's NIF reader.
-import std/os
+import std/[os, strutils]
 import openparser/nif
 
 type
@@ -166,6 +166,42 @@ proc loadConfig*(path = configPath()): Config =
 
 # ------------------------------------------------------------------ writing
 
+func nifHex(ch: char): string =
+  ## The reader's hex escape is BARE two upper-hex digits (`\5B`, despite the
+  ## error message hinting at `\xNN`).
+  "\\" & toHex(ord(ch), 2)
+
+func nifStrLit(s: string): string =
+  ## A NIF string literal for any text. openparser's NIF reader has no
+  ## `\\`/`\"` escapes: a backslash is `\|`, a double quote `\^`, `\n`/`\t`/
+  ## `\r` are the control characters, and the remaining NIF control characters
+  ## (`'"()[]{}~`) plus every other non-printable go as `\NN` (bare upper hex) —
+  ## so regex patterns like `"- \[\]"` survive the round-trip.
+  result = "\""
+  for ch in s:
+    case ch
+    of '\\': result.add "\\|"
+    of '"': result.add "\\^"
+    of '\'': result.add nifHex(ch)
+    of '(': result.add nifHex(ch)
+    of ')': result.add nifHex(ch)
+    of '[': result.add nifHex(ch)
+    of ']': result.add nifHex(ch)
+    of '{': result.add nifHex(ch)
+    of '}': result.add nifHex(ch)
+    of '~': result.add nifHex(ch)
+    of '\n': result.add "\\n"
+    of '\t': result.add "\\t"
+    of '\r': result.add "\\r"
+    else:
+      # '#' and ':' may sit raw in a string; everything else non-printable
+      # must be escaped.
+      if ch < ' ' or ch == '\x7F':
+        result.add nifHex(ch)
+      else:
+        result.add ch
+  result.add "\""
+
 proc saveConfig*(c: Config, path = configPath()): bool =
   ## Write the settings as a NIF document, creating the directory if needed.
   try:
@@ -185,7 +221,8 @@ proc saveConfig*(c: Config, path = configPath()): bool =
       outp.add "  (highlight#Regex patterns recoloured at paint time, " &
         "plus optional bold/italic/underline/strike/blink style words.#\n"
       for r in c.highlight:
-        outp.add "    (rule \"" & r.pattern & "\" \"" & r.fg & "\""
+        outp.add "    (rule " & nifStrLit(r.pattern) & " " &
+          nifStrLit(r.fg)
         if r.bold: outp.add " bold"
         if r.italic: outp.add " italic"
         if r.underline: outp.add " underline"

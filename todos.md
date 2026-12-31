@@ -115,7 +115,9 @@
   text runs at the selection boundaries, so a re-anchored fragment shifted
   its glyphs by the sub-pixel advance difference; now only the background
   FILL is split and each run's text is drawn once
-- TODO drag and drop files into the terminal adds the path to the file
+- DONE Drag and drop files into the terminal: the path(s) are inserted at
+  the terminal under the pointer (shell-quoted when they hold special
+  characters), as if typed
 - DONE TODO/DOING/DONE colouring via regex rules (highlights.nim): regex ->
   #rrggbb, applied at paint time, rules from (highlight (rule ...)) in
   config.nif, defaults TODO red / DOING amber / DONE green
