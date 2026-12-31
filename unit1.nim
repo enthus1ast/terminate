@@ -605,6 +605,12 @@ method paint(self: TermPane, c: Canvas) =
         while k < cells.len and colOff[k] < sp.b:
           stArr[k].fgColor.tag = 2.uint8
           stArr[k].fgColor.value.rgb = sp.color
+          # Style modifiers of the rule (BOLD / ITALIC / BLINK bits); the
+          # run painter below picks the face and the blink phase up from
+          # the flags, so no further painting changes are needed.
+          if sp.bold: stArr[k].flags = stArr[k].flags or 1'u16
+          if sp.italic: stArr[k].flags = stArr[k].flags or 2'u16
+          if sp.blink: stArr[k].flags = stArr[k].flags or 8'u16
           inc k
     var i = 0
     while i < cells.len:

@@ -123,8 +123,9 @@
   real plugin API - e.g. for ctrl+click content handlers - is still open)
 - TODO (later) make a client server architecture and define a network protocol.
     We basically want tmux like functionallity but just with terminate 
-- TODO hooks for "terminal idle" and "terminal has output" so the user can set this and get informed
+- TODO hooks for "terminal idle" and "terminal has generated output" so the user can set this and get informed or a custom application is run etc
 - DONE add shortcut F11 for fullscreen
 - TODO Create buttons via nif to eg write something in the terminal
     
 - TODO (later) also a regex for #rgb and #rrggbb 
+- TODO add to #settings: run command on every new terminal (eg tmux)

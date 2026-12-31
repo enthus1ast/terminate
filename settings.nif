@@ -1,6 +1,6 @@
 (.nif27)
 (form :SettingsForm Form#Preferences, opened by the gear in the status bar#
-  (width 400)
+  (width 600)
   (height 500)
   (caption "Settings")
   (borderStyle bsSingle)
@@ -12,87 +12,97 @@
     (font
       (size 15)
       (style (set fsBold))))
-  (object :fontLabel Label
+  (object :pages PageControl
     (left 24)
-    (top 58)
-    (caption "Font size")
-    (focusControl fontSizeEdit))
-  (object :fontSizeEdit SpinEdit
-    (left 160)
-    (top 54)
-    (width 72)
-    (minValue 8)
-    (maxValue 48))
-  (object :blinkCheck CheckBox
-    (left 24)
-    (top 96)
-    (caption "Blinking cursor"))
-  (object :sbLabel Label
-    (left 24)
-    (top 134)
-    (caption "Scrollback lines")
-    (focusControl scrollbackEdit))
-  (object :scrollbackEdit SpinEdit
-    (left 160)
-    (top 130)
-    (width 96)
-    (minValue 1000)
-    (maxValue 1000000)
-    (increment 1000))
-  (object :speedLabel Label
-    (left 24)
-    (top 166)
-    (caption "Wheel speed (lines)")
-    (focusControl speedEdit))
-  (object :speedEdit SpinEdit
-    (left 160)
-    (top 162)
-    (width 72)
-    (minValue 1)
-    (maxValue 20))
-  (object :themeLabel Label
-    (left 24)
-    (top 202)
-    (caption "Theme")
-    (focusControl themeCombo))
-  (object :themeCombo ComboBox
-    (left 160)
-    (top 198)
-    (width 120)
-    (style csDropDownList))
-  (object :hlLabel Label
-    (left 24)
-    (top 236)
-    (caption "Highlights (pattern, colour)")
-    (font
-      (size 13)
-      (style (set fsBold))))
-  (object :hlBox ScrollBox
-    (left 24)
-    (top 264)
-    (width 352)
-    (height 116))
-  (object :addRowButton Button
-    (left 24)
-    (top 388)
-    (width 180)
-    (caption "+ Add highlight")
-    (onClick addRowClick))
+    (top 52)
+    (width 552)
+    (height 368)
+    (object :generalPage TabSheet
+      (caption "&General")
+      (object :fontLabel Label
+        (left 16)
+        (top 24)
+        (caption "Font size")
+        (focusControl fontSizeEdit))
+      (object :fontSizeEdit SpinEdit
+        (left 160)
+        (top 20)
+        (width 72)
+        (minValue 8)
+        (maxValue 48))
+      (object :blinkCheck CheckBox
+        (left 16)
+        (top 62)
+        (caption "Blinking cursor"))
+      (object :sbLabel Label
+        (left 16)
+        (top 102)
+        (caption "Scrollback lines")
+        (focusControl scrollbackEdit))
+      (object :scrollbackEdit SpinEdit
+        (left 160)
+        (top 98)
+        (width 96)
+        (minValue 1000)
+        (maxValue 1000000)
+        (increment 1000))
+      (object :speedLabel Label
+        (left 16)
+        (top 142)
+        (caption "Wheel speed (lines)")
+        (focusControl speedEdit))
+      (object :speedEdit SpinEdit
+        (left 160)
+        (top 138)
+        (width 72)
+        (minValue 1)
+        (maxValue 20))
+      (object :themeLabel Label
+        (left 16)
+        (top 182)
+        (caption "Theme")
+        (focusControl themeCombo))
+      (object :themeCombo ComboBox
+        (left 160)
+        (top 178)
+        (width 120)
+        (style csDropDownList)))
+    (object :highlightsPage TabSheet
+      (caption "&Highlights")
+      (object :hlLabel Label
+        (left 16)
+        (top 12)
+        (width 520)
+        (caption "Regex patterns recoloured at paint time: colour, bold, italic, blink")
+        (font
+          (size 13)
+          (style (set fsBold))))
+      (object :hlBox ScrollBox
+        (left 16)
+        (top 44)
+        (width 520)
+        (height 240))
+      (object :addRowButton Button
+        (left 16)
+        (top 292)
+        (width 180)
+        (caption "+ Add highlight")
+        (onClick addRowClick))))
   (object :noteLabel Label
     (left 24)
-    (top 426)
-    (width 360)
+    (top 430)
+    (width 552)
     (caption "Applies to open terminals; saved to config.nif."))
   (object :okButton Button
-    (left 200)
-    (top 456)
+    (left 400)
+    (top 458)
     (width 84)
     (caption "OK")
     (isDefault (true))
     (onClick okClick))
   (object :cancelButton Button
-    (left 292)
-    (top 456)
+    (left 492)
+    (top 458)
     (width 84)
     (caption "Cancel")
     (isCancel (true))

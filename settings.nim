@@ -4,14 +4,17 @@
 ## `Config` value (see config.nim). MainForm shows the form modally; on OK it
 ## saves and applies the collected value.
 ##
-## The highlight rules (regex -> #rrggbb, TODO/DOING/DONE by default) have no
-## fixed place in the layout: their rows are built in code from the config in
-## `loadFrom` into the hlBox ScrollBox, which auto-sizes its content and shows
-## a scrollbar once the rows overflow it. The dialog is a singleton, so the
-## rows are rebuilt on every open.
+## The dialog has two pages (a PageControl): "General" (the fixed controls,
+## all in settings.nif) and "Highlights" (the regex rules). The highlight
+## rules (regex -> #rrggbb + bold/italic/blink, TODO/DOING/DONE by default)
+## have no fixed place in the layout: their rows are built in code from the
+## config in `loadFrom` into the hlBox ScrollBox, which auto-sizes its content
+## and shows a scrollbar once the rows overflow it. The dialog is a singleton,
+## so the rows are rebuilt on every open.
 import std/[sequtils, strutils]
 import nimvcl/prelude
-import nimvcl/controls/[button, checkbox, combobox, edit, label, scrollbox, spinedit]
+import nimvcl/controls/[button, checkbox, combobox, edit, label, pagecontrol,
+                       scrollbox, spinedit]
 import nimvcl/controls/colordialog
 import nimvcl/dsl/formload
 import nimvcl/graphics/color
@@ -23,9 +26,11 @@ const
   hlRowH = 34'f32    ## row height inside the hlBox (content coordinates)
 
 type
-  HlRow = ref object      ## one highlight rule: pattern edit + colour button
+  HlRow = ref object      ## one highlight rule: pattern edit, colour button,
+                          ## bold/italic/blink checkboxes, remove button
     edit: Edit
     btn: Button
+    bold, ital, blink: CheckBox
     delBtn: Button
     fg: string
 
@@ -36,11 +41,17 @@ proc placeRow(row: HlRow) =
   let i = hlRows.len - 1
   row.edit.top = hlRowH * i.float32
   row.btn.top = row.edit.top
+  row.bold.top = row.edit.top
+  row.ital.top = row.edit.top
+  row.blink.top = row.edit.top
   row.delBtn.top = row.edit.top
 
 proc removeHlRow(self: SettingsForm, row: HlRow) =
   row.edit.free()
   row.btn.free()
+  row.bold.free()
+  row.ital.free()
+  row.blink.free()
   row.delBtn.free()
   var j = 0
   for k in 0 ..< hlRows.len:
@@ -51,16 +62,24 @@ proc removeHlRow(self: SettingsForm, row: HlRow) =
     inc j
   hlRows.setLen j
 
-proc addHlRow(self: SettingsForm, pattern, fg: string) =
+proc addHlRow(self: SettingsForm, pattern, fg: string, bold, italic,
+    blink: bool) =
   ## A rule row inside the hlBox: pattern edit, a colour-swatch button (opens
-  ## the colour picker) and a remove button. The row keeps its colour in
-  ## `fg`; the box tracks the content height, so no manual relayout is needed.
+  ## the colour picker), bold/italic/blink checkboxes and a remove button.
+  ## The row keeps its colour in `fg`; the box tracks the content height, so
+  ## no manual relayout is needed.
   let row = HlRow(fg: fg)
   hlRows.add row
   row.edit = newEdit(self.hlBox, pattern, 0, 0, 180)
-  row.btn = newButton(self.hlBox, fg, 188, 0, 96)
+  row.btn = newButton(self.hlBox, fg, 186, 0, 96)
   try: row.btn.color = parseColor(fg) except ValueError: discard
-  row.delBtn = newButton(self.hlBox, "✕", 292, 0, 60)
+  row.bold = newCheckBox(self.hlBox, "Bold", bold, 288, 0)
+  row.ital = newCheckBox(self.hlBox, "Italic", italic, 350, 0)
+  row.blink = newCheckBox(self.hlBox, "Blink", blink, 416, 0)
+  row.bold.hint = "Paint the match in bold"
+  row.ital.hint = "Paint the match in italic"
+  row.blink.hint = "Make the match blink (follows the caret blink phase)"
+  row.delBtn = newButton(self.hlBox, "✕", 482, 0, 36)
   placeRow(row)
   let r = row
   row.btn.onClick = proc(s: Control) =
@@ -73,7 +92,7 @@ proc addHlRow(self: SettingsForm, pattern, fg: string) =
   row.delBtn.onClick = proc(s: Control) = self.removeHlRow(r)
 
 proc addRowClick(self: SettingsForm, sender: Control) =
-  self.addHlRow("", "#ff5f5f")
+  self.addHlRow("", "#ff5f5f", false, false, false)
 
 proc loadFrom*(self: SettingsForm, c: Config) =
   ## Fill the widgets from a config value.
@@ -90,10 +109,13 @@ proc loadFrom*(self: SettingsForm, c: Config) =
   for r in hlRows:
     r.edit.free()
     r.btn.free()
+    r.bold.free()
+    r.ital.free()
+    r.blink.free()
     r.delBtn.free()
   hlRows.setLen 0
   for rule in c.highlight:
-    self.addHlRow(rule.pattern, rule.fg)
+    self.addHlRow(rule.pattern, rule.fg, rule.bold, rule.italic, rule.blink)
 
 proc collect*(self: SettingsForm): Config =
   ## The widget values as a config value (the caller saves and applies it).
@@ -106,7 +128,8 @@ proc collect*(self: SettingsForm): Config =
   for r in hlRows:
     let pat = r.edit.text.strip()
     if pat.len > 0 and not result.highlight.anyIt(it.pattern == pat):
-      result.highlight.add (pattern: pat, fg: r.fg)
+      result.highlight.add (pattern: pat, fg: r.fg, bold: r.bold.checked,
+        italic: r.ital.checked, blink: r.blink.checked)
 
 proc okClick(self: SettingsForm, sender: Control) =
   self.modalResult = mrOk

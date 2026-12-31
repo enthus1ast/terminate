@@ -16,6 +16,9 @@
 ##     (theme
 ##       (name "dark")))
 ##
+## The highlight rules carry optional style words after the colour:
+## `(highlight (rule "TODO" "#d75f5f" bold italic))`.
+##
 ## The values are grouped so later areas (themes, keybindings, profiles, ...)
 ## can arrive as new groups without disturbing old files: unknown or missing
 ## keys fall back to their defaults. Parsing is openparser's NIF reader.
@@ -30,8 +33,9 @@ type
     scrollSpeed*: int       ## scrollback lines per wheel notch (touchpads
       ## fire many small notches, so 1 can feel right where 3 used to)
     themeName*: string      ## "dark" or "light": app chrome + terminal palette
-    highlight*: seq[tuple[pattern, fg: string]] ## regex -> #rrggbb rules
-      ## recoloured at paint time (TODO/DOING/DONE and friends)
+    highlight*: seq[tuple[pattern, fg: string, bold, italic, blink: bool]]
+      ## regex -> #rrggbb rules recoloured at paint time (TODO/DOING/DONE and
+      ## friends); each rule can also add the bold/italic/blink style flags
 
 const
   defaultFontSize* = 14
@@ -39,10 +43,14 @@ const
   defaultScrollbackLines* = 10_000
   defaultScrollSpeed* = 3
   defaultThemeName* = "dark"
-  defaultHighlightRules*: seq[tuple[pattern, fg: string]] = @[
-    (pattern: "TODO", fg: "#d75f5f"),   # soft red
-    (pattern: "DOING", fg: "#d7af5f"),  # soft amber
-    (pattern: "DONE", fg: "#5faf87")]   # soft green
+  defaultHighlightRules*: seq[tuple[pattern, fg: string, bold, italic,
+      blink: bool]] = @[
+    (pattern: "TODO", fg: "#d75f5f", bold: false, italic: false,
+      blink: false),                     # soft red
+    (pattern: "DOING", fg: "#d7af5f", bold: false, italic: false,
+      blink: false),                    # soft amber
+    (pattern: "DONE", fg: "#5faf87", bold: false, italic: false,
+      blink: false)]                     # soft green
 
 proc defaultConfig*(): Config =
   Config(fontSize: defaultFontSize, cursorBlink: defaultCursorBlink,
@@ -120,19 +128,33 @@ proc loadConfig*(path = configPath()): Config =
       max(1, min(20, root.at(["scroll", "speed"]).num(result.scrollSpeed)))
     let theme = root.at(["theme", "name"]).str(result.themeName)
     result.themeName = if theme == "light": "light" else: "dark"
-    # (highlight (rule <pattern> <#rrggbb>) ...); no group means the defaults.
+    # (highlight (rule <pattern> <#rrggbb> [bold] [italic] [blink]) ...);
+    # no group means the defaults; old files without the style words keep
+    # working (no modifier set).
     let hg = root.child("highlight")
     if hg != nil:
       result.highlight = @[]
       for ch in hg.items:
         if ch.kind != nkCompound or ch.tag != "rule": continue
         var pat = ""; var col = ""
+        var rule = (pattern: "", fg: "", bold: false, italic: false,
+          blink: false)
         for v in ch.items:
-          if v.kind != nkStrLit: continue
-          if pat.len == 0: pat = v.strVal
-          elif col.len == 0: col = v.strVal
+          case v.kind
+          of nkStrLit:
+            if pat.len == 0: pat = v.strVal
+            elif col.len == 0: col = v.strVal
+          of nkIdent:
+            case v.ident
+            of "bold": rule.bold = true
+            of "italic": rule.italic = true
+            of "blink": rule.blink = true
+            else: discard
+          else: discard
         if pat.len > 0 and col.len > 0:
-          result.highlight.add (pattern: pat, fg: col)
+          rule.pattern = pat
+          rule.fg = col
+          result.highlight.add rule
   except CatchableError as e:
     # A broken settings file must not stop the app; keep the defaults.
     stderr.writeLine "terminate: ", path, ": ", e.msg, " (using defaults)"
@@ -155,9 +177,14 @@ proc saveConfig*(c: Config, path = configPath()): bool =
     outp.add "  (scroll\n    (speed " & $c.scrollSpeed & "))\n"
     outp.add "  (theme\n    (name \"" & c.themeName & "\"))\n"
     if c.highlight.len > 0:
-      outp.add "  (highlight#Regex patterns recoloured at paint time.#\n"
-      for (pat, col) in c.highlight:
-        outp.add "    (rule \"" & pat & "\" \"" & col & "\")\n"
+      outp.add "  (highlight#Regex patterns recoloured at paint time, " &
+        "plus optional bold/italic/blink style words.#\n"
+      for r in c.highlight:
+        outp.add "    (rule \"" & r.pattern & "\" \"" & r.fg & "\""
+        if r.bold: outp.add " bold"
+        if r.italic: outp.add " italic"
+        if r.blink: outp.add " blink"
+        outp.add ")\n"
       outp.add "  )\n"   # close the highlight group
     outp.add ")\n"       # close the config compound
     writeFile(path, outp)
