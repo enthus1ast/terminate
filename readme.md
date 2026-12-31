@@ -7,6 +7,12 @@
 - with nimvcl + NimRAD 
 - with libghostty
 
+### Screenshots
+
+![terminate screenshot 1](screenshots/Screenshot%202026-12-31%2013-10-37.160.png)
+![terminate screenshot 2](screenshots/Screenshot%202026-12-31%2013-12-27.934.png)
+![terminate screenshot 3](screenshots/Screenshot%202026-12-31%2013-13-35.838.png)
+
 ## Project structure
 
 - `terminate.nimproj` — NimRAD project; open it in the NimRAD IDE to design and build
@@ -62,12 +68,6 @@ Settings — font size, cursor blink, scrollback, scroll speed, theme (the
 DONE recoloured by regex, each rule with a colour picker and bold/italic/
 underline/strike/blink checkboxes) — are edited in the settings dialog, opened with `Ctrl+,`
 or the ⚙ button at the right of the status bar.
-
-### Screenshots
-
-![terminate screenshot 1](screenshots/Screenshot%202026-12-31%2013-10-37.160.png)
-![terminate screenshot 2](screenshots/Screenshot%202026-12-31%2013-12-27.934.png)
-![terminate screenshot 3](screenshots/Screenshot%202026-12-31%2013-13-35.838.png)
 
 ### App Appearance
 
