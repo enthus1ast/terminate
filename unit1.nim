@@ -12,7 +12,7 @@
 ##   Ctrl+Shift+O      split the active terminal horizontally (top/bottom)
 ##   Ctrl+= / Ctrl+-   zoom the active terminal in/out (per terminal)
 ##   Ctrl+0            reset that terminal's font size
-##   Ctrl+Tab          next tab, Ctrl+F4 close the active panel (docking)
+##   Ctrl+,            open the settings dialog
 {.push warning[UnusedImport]: off.}
 import std/[os, osproc, sequtils, strutils, times]
 import nimvcl/prelude
@@ -1299,6 +1299,10 @@ proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
     of 48'u32: # 0: reset the zoom of this terminal
       let p = self.activePane()
       if p != nil: p.zoomReset()
+      key = Key(0)
+      return
+    of 0x2c'u32: # , — settings dialog (same as the gear in the status bar)
+      self.openSettings()
       key = Key(0)
       return
     else: discard

@@ -33,6 +33,7 @@ Global (handled by the main window before the terminal sees the key):
 | Zoom in | `Ctrl+=` / `Ctrl++` |
 | Zoom out | `Ctrl+-` |
 | Reset zoom | `Ctrl+0` |
+| Open the settings dialog | `Ctrl+,` |
 | Focus pane above | `Alt+Up` |
 | Focus pane below | `Alt+Down` |
 | Focus pane left | `Alt+Left` |
@@ -51,7 +52,8 @@ Per-terminal (only when a terminal pane has focus):
 
 Everything else is forwarded to the shell in the focused terminal.
 Settings (font size, cursor blink, scrollback, scroll speed, theme) are edited
-in the settings dialog, opened with the ⚙ button at the right of the status bar.
+in the settings dialog, opened with `Ctrl+,` or the ⚙ button at the right of
+the status bar.
 
 ### App Appearance
 
