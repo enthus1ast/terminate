@@ -6,6 +6,7 @@
 - written in nim
 - with nimvcl + NimRAD 
 - with libghostty
+- not a SINGLE human revied the code!
 
 ### Screenshots
 
