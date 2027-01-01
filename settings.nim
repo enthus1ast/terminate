@@ -159,6 +159,7 @@ proc loadFrom*(self: SettingsForm, c: Config) =
   self.themeCombo.text = if c.themeName == "light": "Light" else: "Dark"
   self.miniCheck.checked = c.minimapEnabled
   self.mmWidthEdit.value = c.minimapWidth
+  self.startupEdit.text = c.startupCommand
   self.btnEnableCheck.checked = c.buttonsEnabled
   # The command-button rows are dynamic: rebuild them from the config.
   for r in btRows:
@@ -193,6 +194,7 @@ proc collect*(self: SettingsForm): Config =
                      else: "dark"),
          minimapEnabled: self.miniCheck.checked,
          minimapWidth: self.mmWidthEdit.value,
+         startupCommand: self.startupEdit.text.strip(),
          buttonsEnabled: self.btnEnableCheck.checked)
   result.buttons = @[]   # the rows below ARE the definition (empty = no bar)
   for r in btRows:

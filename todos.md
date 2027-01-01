@@ -137,5 +137,8 @@
 - TODO Create buttons via nif to eg write something in the terminal
     
 - TODO (LATER) also a regex for #rgb and #rrggbb 
-- TODO add to #settings: run command on every new terminal (eg tmux)
+- DONE add to #settings: run command on every new terminal (eg tmux) —
+  "Run command on new terminals" on the General page, typed into each new
+  pane ~150 ms after its shell starts ({enter}/{ctrl+c}/... tokens, Enter
+  appended when missing), persisted as (startup (command ...)) in config.nif
 - TODO BUG the minimap does not show the colors of the user defined  regex highlights (TODO DONE etc). make it so that the colors are visible there as well

@@ -41,6 +41,9 @@ type
     buttons*: seq[tuple[label, cmd: string]]
       ## the bar's buttons: a caption and the text sent to the terminal
       ## (with {enter}/{ctrl+c}/... key tokens, see expandCommand)
+    startupCommand*: string
+      ## typed into every NEW terminal right after its shell starts (eg
+      ## "tmux new -A -s main{enter}"); empty means nothing is sent
     highlight*: seq[tuple[pattern, fg: string, bold, italic, underline,
       strike, blink: bool]]
       ## regex -> #rrggbb rules recoloured at paint time (TODO/DOING/DONE and
@@ -57,6 +60,7 @@ const
   defaultMinimapWidth* = 14
   defaultButtonsEnabled* = true
   defaultButtonsVisible* = true
+  defaultStartupCommand* = ""
   defaultButtons*: seq[tuple[label, cmd: string]] = @[
     (label: "ls", cmd: "ls -la"),
     (label: "git st", cmd: "git status"),
@@ -82,6 +86,7 @@ proc defaultConfig*(): Config =
          buttonsEnabled: defaultButtonsEnabled,
          buttonsVisible: defaultButtonsVisible,
          buttons: defaultButtons,
+         startupCommand: defaultStartupCommand,
          highlight: defaultHighlightRules)
 
 var appConfig* = defaultConfig()
@@ -161,6 +166,8 @@ proc loadConfig*(path = configPath()): Config =
       root.at(["buttons", "enabled"]).flag(result.buttonsEnabled)
     result.buttonsVisible =
       root.at(["buttons", "visible"]).flag(result.buttonsVisible)
+    result.startupCommand =
+      root.at(["startup", "command"]).str(result.startupCommand)
     # (buttons (item "Caption" "command with {enter} tokens") ...); a missing
     # group keeps the defaults, an empty one clears the bar.
     let bg = root.child("buttons")
@@ -322,6 +329,9 @@ proc saveConfig*(c: Config, path = configPath()): bool =
     outp.add "  (minimap\n    (enabled " &
       (if c.minimapEnabled: "true" else: "false") & ")\n"
     outp.add "    (width " & $c.minimapWidth & "))\n"
+    outp.add "  (startup#Command typed into every new terminal after its "#
+    outp.add " shell starts; empty disables it.#\n"
+    outp.add "    (command " & nifStrLit(c.startupCommand) & "))\n"
     # NB: the comment must not contain parens/braces/colons — openparser's
     # NIF comment lexer rejects them.
     outp.add "  (buttons#Command bar buttons, one item per line - a caption "#

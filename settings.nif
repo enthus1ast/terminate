@@ -81,7 +81,24 @@
         (top 222)
         (width 72)
         (minValue 6)
-        (maxValue 200)))
+        (maxValue 200))
+      (object :startupLabel Label
+        (left 16)
+        (top 266)
+        (caption "Run command on new terminals")
+        (focusControl startupEdit))
+      (object :startupEdit Edit
+        (left 220)
+        (top 262)
+        (width 480)
+        (hint "Typed into every new terminal after its shell starts, eg tmux new -A -s main{enter}; empty disables it"))
+      (object :startupHint Label
+        (left 16)
+        (top 300)
+        (width 680)
+        (caption "Key tokens like the command buttons: enter, ctrl-c, up ... Applies to terminals opened from now on.")
+        (font
+          (size 12))))
     (object :buttonsPage TabSheet
       (caption "&Buttons")
       (object :btnEnableCheck CheckBox

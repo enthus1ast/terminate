@@ -74,9 +74,9 @@ Settings — font size, cursor blink, scrollback, scroll speed, theme, minimap
 (toggle + width), command buttons (enable + per-row label/command with
 `{enter}`, `{ctrl+c}`, ... key tokens), the "General" page) and the highlight
 rules (the "Highlights" page: TODO/DOING/DONE recoloured by regex, each rule
-with a colour picker and bold/italic/underline/strike/blink checkboxes) — are
-edited in the settings dialog, opened with `Ctrl+,` or the ⚙ button at the
-right of the status bar.
+with a colour picker and bold/italic/underline/strike/blink checkboxes), the startup command (typed into every new
+terminal after its shell starts, eg tmux) — are edited in the settings
+dialog, opened with `Ctrl+,` or the ⚙ button at the right of the status bar.
 
 ### App Appearance
 

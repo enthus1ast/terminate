@@ -105,6 +105,7 @@ type
     master: cint       # PTY master fd (-1: none)
     watch: FdWatch     # wakes the UI thread when the PTY has data
     blink: Timer       # cursor blink
+    startupT: Timer    # one-shot: types the startup command into the pane
     cursorOn: bool
     activeCaret: bool  # the focused pane's caret blinks; others stay solid
     redraw: bool
@@ -500,6 +501,7 @@ proc shutdown*(self: TermPane) =
   self.exited = true
   if self.watch != nil: self.watch.stop()
   if self.blink != nil: self.blink.enabled = false
+  if self.startupT != nil: self.startupT.enabled = false
   if self.selG != nil and self.term != nil:
     # Free the gesture while the terminal is alive so any tracked refs it
     # owns are released against the terminal.
@@ -597,6 +599,22 @@ proc startShell*(self: TermPane) =
       self2.cursorOn = not self2.cursorOn
       self2.invalidate()
     self.blink.enabled = appConfig.cursorBlink
+
+proc startStartupCommand*(self: TermPane) =
+  ## Type the configured startup command (settings: "Run command on new
+  ## terminals") into this pane a moment after the shell spawns: a one-shot
+  ## timer lets the shell initialise first, then the command lands as if
+  ## typed ({enter} tokens expanded, Enter appended when missing).
+  let cmd = appConfig.startupCommand
+  if cmd.len == 0 or self.master < 0: return
+  let self2 = self
+  self.startupT = newTimer(self, 150)
+  self.startupT.onTimer = proc(t: Timer) =
+    t.enabled = false
+    if self2.master < 0 or self2.startupT != t: return
+    var c = expandCommand(cmd)
+    if c.len == 0 or c[^1] != '\r': c.add '\r'
+    self2.sendToPty(c)
 
 proc buttonHandler*(self2: TermPane, cmd: string): proc(s: Control) =
   ## The click handler of one button. A factory proc, not a loop closure:
@@ -1415,6 +1433,7 @@ proc newShellPane(self: MainForm, site: DockSite): TermPane =
     if pn != nil: self.closePanel(pn)
     else: p.shutdown()
   pane.startShell()
+  pane.startStartupCommand()
   self.panels.add panel
   result = pane
 
