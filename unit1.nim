@@ -1517,6 +1517,7 @@ proc FormCreate(self: MainForm, sender: Control) =
     if pn != nil: self.closePanel(pn)
     else: p.shutdown()
   pane.startShell()
+  pane.startStartupCommand()   # same as newShellPane: the form-file shell too
   self.panels.add self.Shell1
   inc self.shellNo
 
