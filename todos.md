@@ -141,4 +141,8 @@
   "Run command on new terminals" on the General page, typed into each new
   pane ~150 ms after its shell starts ({enter}/{ctrl+c}/... tokens, Enter
   appended when missing), persisted as (startup (command ...)) in config.nif
-- TODO BUG the minimap does not show the colors of the user defined  regex highlights (TODO DONE etc). make it so that the colors are visible there as well
+- DONE the minimap shows the regex highlight colors: rows with a match get
+    the rule colour painted as SEGMENTS over the base mark (only the matched
+    columns, mirroring the text). The 16-cell sampling skips letters, so the
+    match needs a full-row codepoint pass -- only when rules exist, only for
+    rows with content, still throttled to 4 Hz

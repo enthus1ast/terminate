@@ -85,12 +85,19 @@ const
 # --------------------------------------------------------------- TermPane
 
 type
+  MmSeg = object
+    ## One highlight segment of a minimap row: columns [x0, x1) painted in
+    ## the rule colour on top of the row's base mark.
+    x0, x1: int16
+    r, g, b: uint16
+
   MmRow = object
     ## One minimap cache entry: a screen row's content width and dominant
     ## colour ("thick line" in the strip, no text is rendered).
     len: int16        ## content width in columns, 0 = blank row
     r, g, b: uint16   ## line colour (0,0,0 = unset: paint dimmed fg)
     prompt: bool      ## shell prompt row (painted in the full fg colour)
+    segs: seq[MmSeg]  ## regex-highlight segments painted over the base mark
 
   TermPane* = ref object of Container
     ## One terminal surface: libghostty-vt does the emulation, this paints
@@ -323,6 +330,11 @@ proc mmRebuild(self: TermPane) =
   let cols = self.cols
   let step = max(1, cols div 16)
   var keys: array[2, cint] = [cellDataCodepoint.cint, cellDataHasText.cint]
+  # Regex-highlight scratch, reused over all rows of one rebuild: the full
+  # row text and the match spans. Only built when highlight rules exist, so
+  # the no-rules case costs nothing.
+  var mmText = ""
+  var mmSpans: seq[Span] = @[]
   for y in 0 ..< sTotal:
     var gr: GhosttyGridRef
     if ghostty_terminal_grid_ref(self.term.handle,
@@ -377,6 +389,35 @@ proc mmRebuild(self: TermPane) =
       sx += step
     if lastX < 0: continue   # blank row: no mark
     let mr = addr self.mmRows[y]
+    # Regex highlighting recolours matched cells at paint time, so the
+    # cells' own fg never shows the rule colour; the minimap would stay
+    # plain. Paint the matches as coloured SEGMENTS over the base mark --
+    # only the matched columns take the rule colour. The 16-cell sampling
+    # above skips letters, so the matches need a full-row codepoint pass
+    # (only when rules exist, and only for rows that have content).
+    if anyRules():
+      mmText.setLen(0)
+      for x in 0 ..< cols:
+        var g3: GhosttyGridRef
+        var cp: uint32 = 0
+        if ghostty_terminal_grid_ref(self.term.handle,
+            mmScreenPt(x.uint16, y.uint32), addr g3) == ghosttySuccess:
+          var cell: uint64 = 0
+          if ghostty_grid_ref_cell(addr g3, addr cell) == ghosttySuccess:
+            var written: csize_t = 0
+            var vals: array[1, pointer] = [cast[pointer](addr cp)]
+            if ghostty_cell_get_multi(cell, 1, addr keys[0],
+                addr vals[0], addr written) != ghosttySuccess:
+              cp = 0
+        # one character per column, so span indices ARE column indices
+        mmText.add (if cp == 0: " " else: $Rune(cp))
+      spans(mmText, mmSpans)
+      mr.segs.setLen(0)
+      for sp in mmSpans:
+        if sp.a < sp.b:
+          mr.segs.add MmSeg(x0: sp.a.int16, x1: sp.b.int16,
+            r: sp.color.r.uint16, g: sp.color.g.uint16,
+            b: sp.color.b.uint16)
     mr.len = int16(min(cols, lastX + step))
     mr.r = cr
     mr.g = cg
@@ -701,15 +742,24 @@ proc paintMinimap(self: TermPane, c: Canvas, sTotal, sOff, sLen: int,
   for i in countup(0, sTotal - 1, step):
     let mr = self.mmRows[i]
     if mr.len <= 0: continue
-    let w = max(2'f32, (mmWidth() - 4).float32 * mr.len.float32 /
-                       self.cols.float32)
     let col = if mr.prompt:
       rgb(fg.r.int, fg.g.int, fg.b.int)
     elif mr.r.uint32 + mr.g.uint32 + mr.b.uint32 > 0:
       rgb(mr.r.int, mr.g.int, mr.b.int)
     else:
       dim
-    c.fillRect(rectF(mmX + 2, i.float32 / sTotal.float32 * h, w, markH), col)
+    let my = i.float32 / sTotal.float32 * h
+    let mw = (mmWidth() - 4).float32
+    c.fillRect(rectF(mmX + 2, my, max(2'f32, mw * mr.len.float32 /
+                       self.cols.float32), markH), col)
+    # highlight segments over the base mark: only the matched columns take
+    # the rule colour
+    for seg in mr.segs:
+      c.fillRect(rectF(mmX + 2 + mw * seg.x0.float32 /
+                           self.cols.float32, my,
+                       max(1'f32, mw * (seg.x1 - seg.x0).float32 /
+                           self.cols.float32), markH),
+                 rgb(seg.r.int, seg.g.int, seg.b.int))
   # Viewport rectangle: where the visible rows sit in the overview.
   let vy = sOff.float32 / sTotal.float32 * h
   let vh = max(3'f32, sLen.float32 / sTotal.float32 * h)
