@@ -93,6 +93,9 @@ dialog, opened with `Ctrl+,` or the ⚙ button at the right of the status bar.
 - Dark theme (default): black background, white text, the library's built-in
   ANSI palette; Light theme: white background, dark text, base16 light palette
 - Both switch instantly and are persisted in config.nif
+- `assets/config.example.nif` is a complete example of the config.nif format
+  (font, cursor, scrollback, scroll, theme, minimap, startup, buttons and
+  highlight rules); the live file lives in the user's config directory
 - Each pane is framed with a subtle border so splits stay visible
 
 **Scrollbar Behavior:**

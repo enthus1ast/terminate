@@ -1,0 +1,41 @@
+(.nif27)
+(config#Settings for terminate; written by the app, but safe to edit by hand - unknown keys are ignored.# :TerminateConfig
+  (font
+    (size 25))
+  (cursor
+    (blink true))
+  (scrollback
+    (lines 10000))
+  (scroll
+    (speed 3))
+  (theme
+    (name "dark"))
+  (minimap
+    (enabled true)
+    (width 40))
+  (startup#Command typed into every new terminal after its  shell starts; empty disables it.#
+    (command ""))
+  (buttons#Command bar buttons, one item per line - a caption  and a command; key tokens like enter or ctrl-c send keys.#
+    (enabled true)
+    (visible true)
+    (item "ls" "ls -la")
+    (item "git st" "git status")
+    (item "git lg" "git --no-pager log --oneline -15")
+    (item "top" "htop\7Benter\7D")
+    (item "clear" "\7Bctrl+l\7D")
+    (item "hello" "echo hello\7Benter\7D")
+    (item "test123" "123")
+  )
+  (highlight#Regex patterns recoloured at paint time, plus optional bold/italic/underline/strike/blink style words.#
+    (rule "TODO" "#d75f5f" bold)
+    (rule "DOING" "#d7af5f" underline blink)
+    (rule "DONE" "#5faf87" italic strike)
+    (rule "FIXME" "#6366f1" blink)
+    (rule "HACK" "#00ff00")
+    (rule "#" "#06b6d4")
+    (rule "- \|\5B\|\5D" "#d75f5f" bold)
+    (rule "- \|\5B\5BxX\5D\|\5D" "#5faf87" italic)
+    (rule "LATER" "#475569")
+    (rule "#\|w+" "#ffffff" bold italic)
+  )
+)
