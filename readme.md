@@ -60,42 +60,47 @@ Per-terminal (only when a terminal pane has focus):
 | Rectangle (box) selection | `Ctrl+Shift+drag` |
 | Zoom in / out | `Ctrl+wheel` |
 
+Global, continued:
+
+| Action | Shortcut |
+|--------|----------|
+| Toggle the command button bar | `Ctrl+Shift+B` |
+
 Dropping files onto a terminal inserts their paths at the pane under the
 pointer, shell-quoted when they contain special characters, as if typed.
 
 Everything else is forwarded to the shell in the focused terminal.
 Settings — font size, cursor blink, scrollback, scroll speed, theme, minimap
-(toggle + width), the "General" page) and the highlight rules (the "Highlights" page: TODO/DOING/
-DONE recoloured by regex, each rule with a colour picker and bold/italic/
-underline/strike/blink checkboxes) — are edited in the settings dialog, opened with `Ctrl+,`
-or the ⚙ button at the right of the status bar.
+(toggle + width), command buttons (enable + per-row label/command with
+`{enter}`, `{ctrl+c}`, ... key tokens), the "General" page) and the highlight
+rules (the "Highlights" page: TODO/DOING/DONE recoloured by regex, each rule
+with a colour picker and bold/italic/underline/strike/blink checkboxes) — are
+edited in the settings dialog, opened with `Ctrl+,` or the ⚙ button at the
+right of the status bar.
 
 ### App Appearance
 
 **Terminal Layout:**
-- Multiple terminal panes can be arranged in a tiled window layout
-- Panes are separated by thin resize handles
-- Vertical resize bars and horizontal resize bars control pane sizes
-- Drag resize handles to reposition panes dynamically
+- Multiple terminal panes arranged in a tiled layout via nimvcl's docking
+  system (this app is split-only; there is no tab bar)
+- Panes are separated by thin resize handles; drag them to resize/reposition
+- Panes can be docked side by side or top/bottom (Ctrl+Shift+E / Ctrl+Shift+O)
+- Closing the last terminal closes the app; closing the active one focuses a
+  remaining pane
 - TODO Split Auto creates an optimal 4-way layout when needed
 
-**Window Management:**
-- Tab bar at the top of the window displays all open tabs
-- Each tab shows: username, hostname
-- Click a tab to switch to that terminal window
-- TODO Tabs can be reordered with Ctrl+Shift+PageUp/Down 
-- Close tabs to remove them from the tab bar
-
 **Styling:**
-- Dark theme background (black) with green terminal text
-- Red highlight for active pane or focused areas
-- Thin gray borders between split panes
-- Scrollbars appear when toggled (default off, can be shown with Shift+Ctrl+S)
+- Dark theme (default): black background, white text, the library's built-in
+  ANSI palette; Light theme: white background, dark text, base16 light palette
+- Both switch instantly and are persisted in config.nif
+- Each pane is framed with a subtle border so splits stay visible
 
 **Scrollbar Behavior:**
-- Scrollbar toggles on/off (checked by default in UI)
-- Visible when showing scrollbar is enabled
-- Scrollbar can be resized to adjust its width
+- A 10px scrollbar is drawn at the pane's right edge whenever there is
+  scrollback beyond the viewport (no toggle)
+- Click-to-jump and thumb dragging; it moves left of the minimap when the
+  minimap is enabled
+- Scrollback limit: 10000 lines (default, configurable)
 
 **Minimap:**
 - Kate-style overview strip on the right edge of each terminal pane
@@ -113,7 +118,8 @@ or the ⚙ button at the right of the status bar.
 - TODO Custom layouts managed through "Layouts..." menu item 
 
 
-references ~/projects/ghostling — minimal C terminal demo using libghostty (single file)
-references ~/projects/netty — Nim terminal emulator reference
-references ~/projects/libghostty — main terminal parsing / VT emulation library
-references ~/projects/terminator — UX reference (multi-pane, profiles, tab bar)
+references vendor/ghostty — ghostty checkout (external, own git repo); builds libghostty-vt, the terminal parsing / VT emulation library
+references vendor/ghostling — minimal C reference implementation showing libghostty usage (single file)
+references ~/projects/nimvcl — the GUI toolkit this app is built on
+references ~/projects/NimRAD — the form designer / project system
+references ~/projects/openparser — NIF reader used to parse config.nif

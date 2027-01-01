@@ -82,6 +82,30 @@
         (width 72)
         (minValue 6)
         (maxValue 200)))
+    (object :buttonsPage TabSheet
+      (caption "&Buttons")
+      (object :btnEnableCheck CheckBox
+        (left 16)
+        (top 12)
+        (caption "Show command buttons at the bottom of each terminal"))
+      (object :btnHintLabel Label
+        (left 16)
+        (top 50)
+        (width 660)
+        (caption "A button sends its command to the terminal; Enter is appended. Key tokens: {enter} {tab} {ctrl+c} {up} ... — see the readme.")
+        (font
+          (size 12)))
+      (object :btnBox ScrollBox
+        (left 16)
+        (top 92)
+        (width 680)
+        (height 192))
+      (object :btnAddButton Button
+        (left 16)
+        (top 292)
+        (width 180)
+        (caption "+ Add button")
+        (onClick btnAddClick)))
     (object :highlightsPage TabSheet
       (caption "&Highlights")
       (object :hlLabel Label

@@ -21,7 +21,9 @@ import nimvcl/graphics/emoji
 import nimvcl/dsl/formload
 # nimrad: imports begin
 import nimvcl/core/fdwatch
+import nimvcl/controls/button
 import nimvcl/controls/docking
+import nimvcl/controls/flowpanel
 import nimvcl/controls/paintbox
 import nimvcl/controls/statusbar
 import nimghostty
@@ -90,11 +92,12 @@ type
     r, g, b: uint16   ## line colour (0,0,0 = unset: paint dimmed fg)
     prompt: bool      ## shell prompt row (painted in the full fg colour)
 
-  TermPane* = ref object of PaintBox
+  TermPane* = ref object of Container
     ## One terminal surface: libghostty-vt does the emulation, this paints
     ## it and forwards the keyboard to the shell. A custom class (formload
     ## accepts it via the `newTermPane` constructor) so it can take focus:
-    ## text input is only delivered to the focused control.
+    ## text input is only delivered to the focused control. A Container
+    ## (not a PaintBox) so the command button bar can live inside it.
     term: Terminal
     rs: RenderState
     enc: KeyEncoder    # libghostty-vt key encoder (legacy/Kitty protocols)
@@ -127,6 +130,7 @@ type
     mmCols: int         # column count the cache was built with
     mmDirty: bool       # the terminal got writes since the last build
     mmBuilt: float64    # epochTime() of the last cache build
+    btnBar: FlowPanel   # command buttons pinned to the pane's bottom
     selG: SelectionGesture   # mouse-gesture state for text selection
     sel: GhosttySelection    # latest selection snapshot (kept for copying)
     hasSel: bool
@@ -249,12 +253,23 @@ proc copySel*(self: TermPane) =
 
 const
   SbarW* = 10'f32  # scrollbar width in px (hit area and drawing)
+  BarH* = 38'f32   # the command button bar's height in px (pinned bottom)
+
+proc btnBarOn*(self: TermPane): bool =
+  ## Whether the command bar is on screen right now.
+  appConfig.buttonsEnabled and appConfig.buttonsVisible and
+    self.btnBar != nil and self.btnBar.visible
+
+proc textH*(self: TermPane): float32 =
+  ## The height the terminal text gets: the pane minus the button bar (the
+  ## grid is sized to it, so the bar never covers a text row).
+  self.height - (if self.btnBarOn(): BarH else: 0'f32)
 
 proc sbThumb*(self: TermPane, total, offset, len: int):
               tuple[h, y: float32] =
   ## Thumb height/position for the scrollbar; shared by the painter and the
   ## drag handler so clicking maps back to the same rows.
-  let track = self.height
+  let track = self.textH()
   let th = max(24'f32, track * len.float32 / total.float32)
   let maxOff = (if total > len: total - len else: 0)
   let ty = if maxOff > 0:
@@ -273,7 +288,7 @@ proc mmJumpTo*(self: TermPane, y: float32) =
   if self.term == nil or self.height <= 0: return
   let (sTotal, _, sLen) = self.term.scrollbar
   if sTotal <= 0: return
-  let frac = clamp(y / self.height, 0'f32, 1'f32)
+  let frac = clamp(y / max(1'f32, self.textH()), 0'f32, 1'f32)
   let top = clamp(int(frac * sTotal.float32 - sLen.float32 / 2),
                   0, max(0, sTotal - sLen))
   self.sbSetOffset(top)
@@ -493,6 +508,9 @@ proc shutdown*(self: TermPane) =
   if self.menc != nil:
     freeMouseEncoder(self.menc)
     self.menc = nil
+  if self.btnBar != nil:
+    self.btnBar.free()
+    self.btnBar = nil
   self.hasSel = false
   if self.master >= 0:
     discard closeFd(self.master)
@@ -580,6 +598,42 @@ proc startShell*(self: TermPane) =
       self2.invalidate()
     self.blink.enabled = appConfig.cursorBlink
 
+proc buttonHandler*(self2: TermPane, cmd: string): proc(s: Control) =
+  ## The click handler of one button. A factory proc, not a loop closure:
+  ## Nim closures made in a loop all capture the loop's LAST value.
+  proc(s: Control) =
+    var c = expandCommand(cmd)
+    if c.len == 0 or c[^1] != '\r': c.add '\r'   # run it
+    self2.sendToPty(c)
+    self2.setFocus()   # the button must not keep the keyboard away
+
+proc rebuildButtons*(self: TermPane) =
+  ## (Re)build the command bar: real nimvcl Buttons in a FlowPanel pinned to
+  ## the pane's bottom; each button sends its command (with {enter} tokens
+  ## expanded, Enter appended unless the command ends on one) to THIS pane's
+  ## PTY. Later this can become switchable belts (factorio-style): the
+  ## definitions already live in the config, not in the widgets.
+  if self.btnBar != nil:
+    self.btnBar.free()
+    self.btnBar = nil
+  if appConfig.buttonsEnabled and appConfig.buttons.len > 0:
+    let self2 = self
+    self.btnBar = newFlowPanel(self, 0'f32, max(0'f32, self.height - BarH),
+                               self.width, BarH)
+    self.btnBar.hGap = 6
+    for def in appConfig.buttons:
+      let b = newButton(self.btnBar, def.label)
+      b.autoSize = true
+      b.tabStop = false   # the terminal keeps the Tab traversal to itself
+      b.onClick = buttonHandler(self2, def.cmd)
+    self.btnBar.visible = appConfig.buttonsVisible
+  self.invalidate()
+
+method doResize*(self: TermPane) =
+  procCall Control(self).doResize()
+  if self.btnBar != nil:
+    self.btnBar.setBounds(0, max(0'f32, self.height - BarH), self.width, BarH)
+
 proc mmActive*(self: TermPane): bool =
   ## Whether the minimap strip is shown right now: enabled in settings, a
   ## live terminal, and NOT the alternate screen — vim/htop/less own the
@@ -610,7 +664,7 @@ proc paintMinimap(self: TermPane, c: Canvas, sTotal, sOff, sLen: int,
   c.fillRect(rectF(mmX, 0, 1, self.height), self.theme.borderStrong)
   if sTotal <= 0 or self.mmRows.len != sTotal or self.cols <= 0:
     return
-  let h = self.height
+  let h = self.textH()
   # Row i maps to pixel i * h / total -- the SAME proportional mapping the
   # viewport frame and mmJumpTo use, so marks, frame and clicks line up.
   # At most one mark per pixel: with more rows than pixels, every `step`
@@ -664,7 +718,7 @@ method paint(self: TermPane, c: Canvas) =
   if self.cellW <= 0 or self.cellH <= 0: return
 
   let cols = max(1, int(self.width / self.cellW))
-  let rows = max(1, int(self.height / self.cellH))
+  let rows = max(1, int(self.textH() / self.cellH))
   if cols != self.cols or rows != self.rows:
     self.cols = cols
     self.rows = rows
@@ -999,7 +1053,7 @@ method paint(self: TermPane, c: Canvas) =
     let (sTotal, sOff, sLen) = self.term.scrollbar
     if sTotal > sLen:
       let (th, ty) = self.sbThumb(sTotal, sOff, sLen)
-      c.fillRect(rectF(sbX, 0, SbarW, self.height),
+      c.fillRect(rectF(sbX, 0, SbarW, self.textH()),
                  rgb(16, 18, 20))  # track
       c.fillRect(rectF(sbX + 1, ty + 1,
                        SbarW - 2, max(4'f32, th - 2)),
@@ -1015,11 +1069,13 @@ method paint(self: TermPane, c: Canvas) =
 proc newTermPane*(parent: Container = nil): TermPane =
   ## The formload constructor for the custom `TermPaint`-style control.
   new result
-  result.initPaintBox(parent)
+  result.initContainer(parent)
+  result.setBounds(0, 0, 100, 100)
   result.tabStop = true   # a Tab stop, so `DockPanel.activate(focus=true)` focuses it
   if parent != nil: parent.insertControl result
 
   let self = result # the handlers run outside a method call
+  self.rebuildButtons()
   self.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
     # A key event always precedes its text event: any text swallowed by the
     # previous combo is stale now.
@@ -1081,7 +1137,7 @@ proc newTermPane*(parent: Container = nil): TermPane =
     let (sTotal, _, sLen) = self.term.scrollbar
     if sTotal <= sLen: return
     let (th, _) = self.sbThumb(sTotal, 0, sLen)
-    let track = self.height
+    let track = self.textH()
     let frac = if track > th:
       clamp((y - th / 2) / (track - th), 0, 1) else: 0'f32
     self.sbSetOffset(int(frac * (sTotal - sLen).float32))
@@ -1283,6 +1339,7 @@ proc applyConfig(self: MainForm) =
       tp.term.setScrollbackLines(appConfig.scrollbackLines)
       applyTermTheme(tp.term, termTheme(appConfig.themeName))
       if tp.blink != nil: tp.blink.enabled = appConfig.cursorBlink
+      tp.rebuildButtons()
       tp.cursorOn = true
       tp.invalidate()
       # A repaint alone would reuse the old render state (old fg/bg/palette);
@@ -1296,7 +1353,9 @@ proc openSettings(self: MainForm) =
   if self.settingsDlg == nil: self.settingsDlg = newSettingsForm()
   self.settingsDlg.loadFrom(appConfig)
   if self.settingsDlg.showModal() == mrOk:
-    appConfig = self.settingsDlg.collect()
+    var cfg = self.settingsDlg.collect()
+    cfg.buttonsVisible = appConfig.buttonsVisible
+    appConfig = cfg
     discard saveConfig(appConfig)
     # The chrome follows the theme first (it repaints every form), then the
     # terminals pick up their new palette/fg/bg.
@@ -1525,6 +1584,16 @@ proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
     of 48'u32: # 0: reset the zoom of this terminal
       let p = self.activePane()
       if p != nil: p.zoomReset()
+      key = Key(0)
+      return
+    of 98'u32: # b — toggle the command button bar (persisted)
+      appConfig.buttonsVisible = not appConfig.buttonsVisible
+      discard saveConfig(appConfig)
+      for p in self.panels:
+        if p.content of TermPane:
+          let tp = TermPane(p.content)
+          if tp.btnBar != nil: tp.btnBar.visible = appConfig.buttonsVisible
+          tp.invalidate()
       key = Key(0)
       return
     else: discard

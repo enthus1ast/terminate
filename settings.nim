@@ -37,6 +37,15 @@ type
 
 var hlRows: seq[HlRow]    ## the live rows; the dialog is a singleton
 
+type
+  BtRow = ref object      ## one command button: caption edit, command
+                          ## edit (with {enter}/... tokens) and remove button
+    labelEdit: Edit
+    cmdEdit: Edit
+    delBtn: Button
+
+var btRows: seq[BtRow]    ## the live button rows; the dialog is a singleton
+
 proc placeRow(row: HlRow) =
   ## Place the row's widgets at its index in `hlRows` (hlBox content coords).
   let i = hlRows.len - 1
@@ -100,6 +109,40 @@ proc addHlRow(self: SettingsForm, pattern, fg: string, bold, italic,
       r.btn.color = c
   row.delBtn.onClick = proc(s: Control) = self.removeHlRow(r)
 
+proc placeBtRow(row: BtRow, i: int) =
+  row.labelEdit.top = hlRowH * i.float32
+  row.cmdEdit.top = row.labelEdit.top
+  row.delBtn.top = row.labelEdit.top
+
+proc removeBtRow(self: SettingsForm, row: BtRow) =
+  row.labelEdit.free()
+  row.cmdEdit.free()
+  row.delBtn.free()
+  var j = 0
+  for k in 0 ..< btRows.len:
+    if btRows[k] == row: continue
+    btRows[j] = btRows[k]
+    if j != k: placeBtRow(btRows[j], j)
+    inc j
+  btRows.setLen j
+
+proc addBtRow(self: SettingsForm, label, cmd: string) =
+  ## A button row inside btnBox: caption edit, command edit, remove button.
+  let row = BtRow()
+  btRows.add row
+  row.labelEdit = newEdit(self.btnBox, label, 0, 0, 150)
+  row.cmdEdit = newEdit(self.btnBox, cmd, 158, 0, 470)
+  row.cmdEdit.hint = "Sent to the terminal; {enter}, {ctrl+c}, {up} ... send key sequences"
+  row.delBtn = newButton(self.btnBox, "✕", 640, 0, 36)
+  placeBtRow(row, btRows.len - 1)
+  let r = row
+  row.delBtn.onClick = proc(s: Control) = self.removeBtRow(r)
+  # Keep the new row in view when the list already overflows the box.
+  self.btnBox.scrollTo(self.btnBox.scrollPosX, self.btnBox.maxScrollY)
+
+proc btnAddClick(self: SettingsForm, sender: Control) =
+  self.addBtRow("", "")
+
 proc addRowClick(self: SettingsForm, sender: Control) =
   self.addHlRow("", "#ff5f5f", false, false, false, false, false)
 
@@ -116,6 +159,15 @@ proc loadFrom*(self: SettingsForm, c: Config) =
   self.themeCombo.text = if c.themeName == "light": "Light" else: "Dark"
   self.miniCheck.checked = c.minimapEnabled
   self.mmWidthEdit.value = c.minimapWidth
+  self.btnEnableCheck.checked = c.buttonsEnabled
+  # The command-button rows are dynamic: rebuild them from the config.
+  for r in btRows:
+    r.labelEdit.free()
+    r.cmdEdit.free()
+    r.delBtn.free()
+  btRows.setLen 0
+  for b in c.buttons:
+    self.addBtRow(b.label, b.cmd)
   # The highlight rows are dynamic: rebuild them from the config.
   for r in hlRows:
     r.edit.free()
@@ -140,7 +192,15 @@ proc collect*(self: SettingsForm): Config =
          themeName: (if self.themeCombo.text == "Light": "light"
                      else: "dark"),
          minimapEnabled: self.miniCheck.checked,
-         minimapWidth: self.mmWidthEdit.value)
+         minimapWidth: self.mmWidthEdit.value,
+         buttonsEnabled: self.btnEnableCheck.checked)
+  result.buttons = @[]   # the rows below ARE the definition (empty = no bar)
+  for r in btRows:
+    let cmd = r.cmdEdit.text.strip()
+    if cmd.len == 0: continue
+    var label = r.labelEdit.text.strip()
+    if label.len == 0: label = cmd
+    result.buttons.add (label: label, cmd: cmd)
   for r in hlRows:
     let pat = r.edit.text.strip()
     if pat.len > 0 and not result.highlight.anyIt(it.pattern == pat):

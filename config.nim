@@ -36,6 +36,11 @@ type
     minimapEnabled*: bool   ## the Kate-style overview strip on the right
       ## edge of every terminal pane (thick lines + viewport rectangle)
     minimapWidth*: int      ## the strip's width in px (6..200)
+    buttonsEnabled*: bool   ## the command button bar at the pane's bottom
+    buttonsVisible*: bool   ## ... currently shown (Ctrl+Shift+B toggles it)
+    buttons*: seq[tuple[label, cmd: string]]
+      ## the bar's buttons: a caption and the text sent to the terminal
+      ## (with {enter}/{ctrl+c}/... key tokens, see expandCommand)
     highlight*: seq[tuple[pattern, fg: string, bold, italic, underline,
       strike, blink: bool]]
       ## regex -> #rrggbb rules recoloured at paint time (TODO/DOING/DONE and
@@ -50,6 +55,14 @@ const
   defaultThemeName* = "dark"
   defaultMinimap* = true
   defaultMinimapWidth* = 14
+  defaultButtonsEnabled* = true
+  defaultButtonsVisible* = true
+  defaultButtons*: seq[tuple[label, cmd: string]] = @[
+    (label: "ls", cmd: "ls -la"),
+    (label: "git st", cmd: "git status"),
+    (label: "git lg", cmd: "git --no-pager log --oneline -15"),
+    (label: "top", cmd: "htop{enter}"),
+    (label: "clear", cmd: "{ctrl+l}")]
   defaultHighlightRules*: seq[tuple[pattern, fg: string, bold, italic,
       underline, strike, blink: bool]] = @[
     (pattern: "TODO", fg: "#d75f5f", bold: false, italic: false,
@@ -66,6 +79,9 @@ proc defaultConfig*(): Config =
          themeName: defaultThemeName,
          minimapEnabled: defaultMinimap,
          minimapWidth: defaultMinimapWidth,
+         buttonsEnabled: defaultButtonsEnabled,
+         buttonsVisible: defaultButtonsVisible,
+         buttons: defaultButtons,
          highlight: defaultHighlightRules)
 
 var appConfig* = defaultConfig()
@@ -141,6 +157,29 @@ proc loadConfig*(path = configPath()): Config =
       root.at(["minimap", "enabled"]).flag(result.minimapEnabled)
     result.minimapWidth =
       max(6, min(200, root.at(["minimap", "width"]).num(result.minimapWidth)))
+    result.buttonsEnabled =
+      root.at(["buttons", "enabled"]).flag(result.buttonsEnabled)
+    result.buttonsVisible =
+      root.at(["buttons", "visible"]).flag(result.buttonsVisible)
+    # (buttons (item "Caption" "command with {enter} tokens") ...); a missing
+    # group keeps the defaults, an empty one clears the bar.
+    let bg = root.child("buttons")
+    if bg != nil:
+      var items: seq[tuple[label, cmd: string]] = @[]
+      var found = false
+      for ch in bg.items:
+        if ch.kind != nkCompound or ch.tag != "item": continue
+        found = true
+        var label = ""; var cmd = ""
+        var first = true
+        for v in ch.items:
+          if v.kind != nkStrLit: continue
+          if first: label = v.strVal; first = false
+          else: cmd = v.strVal
+        if cmd.len > 0:
+          if label.len == 0: label = cmd
+          items.add (label: label, cmd: cmd)
+      if found: result.buttons = items
     # (highlight (rule <pattern> <#rrggbb> [bold] [italic] [underline]
     #   [strike] [blink]) ...);
     # no group means the defaults; old files without the style words keep
@@ -213,6 +252,58 @@ func nifStrLit(s: string): string =
         result.add ch
   result.add "\""
 
+const
+  cmdKeyTokens* = ["enter", "ret", "tab", "esc", "bs", "backspace",
+    "space", "up", "down", "left", "right", "home", "end", "pgup",
+    "pageup", "pgdn", "pgdown", "pagedown", "ins", "insert", "del",
+    "delete", "shift+tab"]
+
+func isCtrlTok(tok: string): bool =
+  ## A `{ctrl+<letter>}` token: the control byte is letter AND 31.
+  tok.len == 6 and tok[0] == 'c' and tok[1] == 't' and tok[2] == 'r' and
+    tok[3] == 'l' and tok[4] == '+' and tok[5] in {'a' .. 'z'}
+
+proc expandCommand*(cmd: string): string =
+  ## Replace `{token}` markers with the byte sequence they stand for, so a
+  ## button can send keys as well as text: `{enter}` CR, `{tab}`, `{esc}`,
+  ## `{bs}`, `{space}`, arrows/home/end/pgup/pgdn/ins/del, `{shift+tab}` and
+  ## `{ctrl+<a-z>}`. Tokens are case-insensitive; an unknown `{...}` (or an
+  ## unclosed brace) stays literal text.
+  result = newStringOfCap(cmd.len)
+  var i = 0
+  while i < cmd.len:
+    if cmd[i] == '{':
+      let close = cmd.find('}', i + 1)
+      if close > i:
+        let tok = cmd[i + 1 ..< close].toLowerAscii()
+        if tok in cmdKeyTokens:
+          case tok
+          of "enter", "ret": result.add '\r'
+          of "tab": result.add '\t'
+          of "esc": result.add '\x1b'
+          of "bs", "backspace": result.add '\x7f'
+          of "space": result.add ' '
+          of "up": result.add "\x1b[A"
+          of "down": result.add "\x1b[B"
+          of "right": result.add "\x1b[C"
+          of "left": result.add "\x1b[D"
+          of "home": result.add "\x1b[H"
+          of "end": result.add "\x1b[F"
+          of "pgup", "pageup": result.add "\x1b[5~"
+          of "pgdn", "pgdown", "pagedown": result.add "\x1b[6~"
+          of "ins", "insert": result.add "\x1b[2~"
+          of "del", "delete": result.add "\x1b[3~"
+          of "shift+tab": result.add "\x1b[Z"
+          else: discard
+        elif isCtrlTok(tok):
+          result.add chr(int(tok[5]) and 31)
+        else:
+          result.add cmd[i ..< close + 1]   # unknown token: literal
+        i = close + 1
+        continue
+    result.add cmd[i]
+    inc i
+
 proc saveConfig*(c: Config, path = configPath()): bool =
   ## Write the settings as a NIF document, creating the directory if needed.
   try:
@@ -231,6 +322,16 @@ proc saveConfig*(c: Config, path = configPath()): bool =
     outp.add "  (minimap\n    (enabled " &
       (if c.minimapEnabled: "true" else: "false") & ")\n"
     outp.add "    (width " & $c.minimapWidth & "))\n"
+    # NB: the comment must not contain parens/braces/colons — openparser's
+    # NIF comment lexer rejects them.
+    outp.add "  (buttons#Command bar buttons, one item per line - a caption "#
+    outp.add " and a command; key tokens like enter or ctrl-c send keys.#\n" &
+    "    (enabled " & (if c.buttonsEnabled: "true" else: "false") & ")\n" &
+    "    (visible " & (if c.buttonsVisible: "true" else: "false") & ")\n"
+    for b in c.buttons:
+      outp.add "    (item " & nifStrLit(b.label) & " " &
+        nifStrLit(b.cmd) & ")\n"
+    outp.add "  )\n"
     if c.highlight.len > 0:
       outp.add "  (highlight#Regex patterns recoloured at paint time, " &
         "plus optional bold/italic/underline/strike/blink style words.#\n"

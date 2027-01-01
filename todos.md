@@ -138,3 +138,4 @@
     
 - TODO (LATER) also a regex for #rgb and #rrggbb 
 - TODO add to #settings: run command on every new terminal (eg tmux)
+- TODO BUG the minimap does not show the colors of the user defined  regex highlights (TODO DONE etc). make it so that the colors are visible there as well
