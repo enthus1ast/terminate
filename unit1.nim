@@ -609,6 +609,7 @@ proc startStartupCommand*(self: TermPane) =
   if cmd.len == 0 or self.master < 0: return
   let self2 = self
   self.startupT = newTimer(self, 150)
+  self.startupT.enabled = true   # timers start disabled (nimvcl default)
   self.startupT.onTimer = proc(t: Timer) =
     t.enabled = false
     if self2.master < 0 or self2.startupT != t: return
