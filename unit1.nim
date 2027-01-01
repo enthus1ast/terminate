@@ -904,8 +904,14 @@ method paint(self: TermPane, c: Canvas) =
         var k = 0
         while k < cells.len and colOff[k] < sp.a: inc k
         while k < cells.len and colOff[k] < sp.b:
-          stArr[k].fgColor.tag = 2.uint8
-          stArr[k].fgColor.value.rgb = sp.color
+          # The built-in hex colouring can paint the cell background instead
+          # of the text (the "bg" mode); user rules always paint the fg.
+          if sp.bg:
+            stArr[k].bgColor.tag = 2.uint8
+            stArr[k].bgColor.value.rgb = sp.color
+          else:
+            stArr[k].fgColor.tag = 2.uint8
+            stArr[k].fgColor.value.rgb = sp.color
           # Style modifiers of the rule (BOLD / ITALIC / BLINK / underline /
           # strikethrough bits); the run painter below picks the face, the
           # underline and the blink phase up from the flags, so no further
@@ -1467,6 +1473,7 @@ proc openSettings(self: MainForm) =
     # terminals pick up their new palette/fg/bg.
     applyAppTheme(appConfig.themeName)
     setRules(appConfig.highlight)
+    setHexMode(appConfig.hexMode)
     self.applyConfig()
     self.setStatus("Settings saved to " & configPath())
 
@@ -1585,6 +1592,7 @@ proc FormCreate(self: MainForm, sender: Control) =
   appConfig = loadConfig()
   applyAppTheme(appConfig.themeName)
   setRules(appConfig.highlight)
+  setHexMode(appConfig.hexMode)
   # The settings button: a panel pinned to the status bar's right corner.
   self.StatusBar1.simplePanel = false
   self.StatusBar1.sizeGrip = false

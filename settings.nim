@@ -157,6 +157,15 @@ proc loadFrom*(self: SettingsForm, c: Config) =
     self.themeCombo.add "Dark"
     self.themeCombo.add "Light"
   self.themeCombo.text = if c.themeName == "light": "Light" else: "Dark"
+  if self.hexCombo.count == 0:
+    self.hexCombo.add "Off"
+    self.hexCombo.add "Foreground"
+    self.hexCombo.add "Background"
+  self.hexCombo.text =
+    case c.hexMode
+    of "fg": "Foreground"
+    of "bg": "Background"
+    else: "Off"
   self.miniCheck.checked = c.minimapEnabled
   self.mmWidthEdit.value = c.minimapWidth
   self.startupEdit.text = c.startupCommand
@@ -195,7 +204,11 @@ proc collect*(self: SettingsForm): Config =
          minimapEnabled: self.miniCheck.checked,
          minimapWidth: self.mmWidthEdit.value,
          startupCommand: self.startupEdit.text.strip(),
-         buttonsEnabled: self.btnEnableCheck.checked)
+         buttonsEnabled: self.btnEnableCheck.checked,
+         hexMode: (case self.hexCombo.text
+                   of "Foreground": "fg"
+                   of "Background": "bg"
+                   else: "off"))
   result.buttons = @[]   # the rows below ARE the definition (empty = no bar)
   for r in btRows:
     let cmd = r.cmdEdit.text.strip()

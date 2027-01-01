@@ -49,6 +49,9 @@ type
       ## regex -> #rrggbb rules recoloured at paint time (TODO/DOING/DONE and
       ## friends); each rule can also add the bold/italic/underline/strike/
       ## blink style flags
+    hexMode*: string       ## the built-in `#rgb`/`#rrggbb` colouring: "fg"
+      ## paints the text in the colour it spells, "bg" paints the cell
+      ## background, "off" disables it
 
 const
   defaultFontSize* = 14
@@ -75,6 +78,7 @@ const
       underline: false, strike: false, blink: false), # soft amber
     (pattern: "DONE", fg: "#5faf87", bold: false, italic: false,
       underline: false, strike: false, blink: false)] # soft green
+  defaultHexMode* = "fg"
 
 proc defaultConfig*(): Config =
   Config(fontSize: defaultFontSize, cursorBlink: defaultCursorBlink,
@@ -87,7 +91,8 @@ proc defaultConfig*(): Config =
          buttonsVisible: defaultButtonsVisible,
          buttons: defaultButtons,
          startupCommand: defaultStartupCommand,
-         highlight: defaultHighlightRules)
+         highlight: defaultHighlightRules,
+         hexMode: defaultHexMode)
 
 var appConfig* = defaultConfig()
   ## The live settings: loaded once at startup, replaced when the settings
@@ -168,6 +173,9 @@ proc loadConfig*(path = configPath()): Config =
       root.at(["buttons", "visible"]).flag(result.buttonsVisible)
     result.startupCommand =
       root.at(["startup", "command"]).str(result.startupCommand)
+    let hm = root.at(["highlight", "hex"]).str(result.hexMode)
+    result.hexMode =
+      if hm in ["fg", "bg", "off"]: hm else: defaultHexMode
     # (buttons (item "Caption" "command with {enter} tokens") ...); a missing
     # group keeps the defaults, an empty one clears the bar.
     let bg = root.child("buttons")
@@ -342,9 +350,11 @@ proc saveConfig*(c: Config, path = configPath()): bool =
       outp.add "    (item " & nifStrLit(b.label) & " " &
         nifStrLit(b.cmd) & ")\n"
     outp.add "  )\n"
-    if c.highlight.len > 0:
+    if c.highlight.len > 0 or c.hexMode != "off":
       outp.add "  (highlight#Regex patterns recoloured at paint time, " &
         "plus optional bold/italic/underline/strike/blink style words.#\n"
+      outp.add "    (hex " & c.hexMode & ")#fg/bg paints #rgb/#rrggbb text " &
+        "in its colour or as cell background; off disables#\n"
       for r in c.highlight:
         outp.add "    (rule " & nifStrLit(r.pattern) & " " &
           nifStrLit(r.fg)

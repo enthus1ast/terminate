@@ -72,6 +72,21 @@ proc compile*(pattern: string, color: GhosttyColorRgb, bold, italic,
 
 var gRules: seq[Rule]
 
+var hexMode = "off"
+  ## The built-in `#rgb`/`#rrggbb` colouring: "fg" recolours the matched text
+  ## in the colour it spells, "bg" recolours the cell background instead,
+  ## "off" disables it. Not a user Rule: the colour comes from the match
+  ## itself, so it is handled inside spans().
+
+proc setHexMode*(mode: string) =
+  ## "fg" / "bg" enable the built-in hex colouring, anything else disables.
+  hexMode = if mode == "fg" or mode == "bg": mode else: "off"
+
+# NOT a const: the re macro would be evaluated at compile time, and std/re's
+# compile path touches an importc variable (pcre.config). Module-level var so
+# the regex compiles once at startup, not per spans() call.
+var hexRe = re"#[0-9a-fA-F]{3,6}"
+
 proc setRules*(defs: openArray[tuple[pattern, fg: string, bold, italic,
     underline, strike, blink: bool]]) =
   ## (Re)build the rule list; unparsable patterns/colors are skipped with a
@@ -89,10 +104,12 @@ proc setRules*(defs: openArray[tuple[pattern, fg: string, bold, italic,
       stderr.writeLine "terminate: bad highlight regex \"", p,
         "\" (rule skipped)"
 
-proc anyRules*(): bool = gRules.len > 0
+proc anyRules*(): bool = gRules.len > 0 or hexMode != "off"
 
 type Span* = tuple[a, b: int, color: GhosttyColorRgb, bold, italic,
-                  underline, strike, blink: bool]
+                  underline, strike, blink: bool, bg: bool]
+  ## `bg`: paint the cell BACKGROUND in `color` instead of the fg colour
+  ## (the built-in hex-colouring "bg" mode).
 
 proc spans*(text: string, sp: var seq[Span]) =
   ## The regex matches in `text`, appended into the caller's scratch `sp`
@@ -107,6 +124,25 @@ proc spans*(text: string, sp: var seq[Span]) =
       let (a, b) = text.findBounds(rule.re, pos)
       if a < 0: break
       sp.add (a, b + 1, rule.color, rule.bold, rule.italic, rule.underline,
-        rule.strike, rule.blink)
+        rule.strike, rule.blink, false)
       if b + 1 == a: break # zero-width match: stop rather than spin
       pos = b + 1
+  # The built-in hex-literal colouring: the colour IS the match, and it only
+  # counts as a whole token (not glued to alphanumerics on either side), so
+  # "00#1234567" and "#12345678" stay uncoloured.
+  if hexMode != "off":
+    var pos = 0
+    while pos <= text.len:
+      let (a, b) = text.findBounds(hexRe, pos)
+      if a < 0: break
+      pos = b + 1
+      if b + 1 <= a: continue
+      if a > 0 and (text[a - 1].isAlphaNumeric or text[a - 1] == '#'):
+        continue
+      if b + 1 < text.len and text[b + 1] in {'0' .. '9', 'a' .. 'f',
+          'A' .. 'F'}:
+        continue   # a longer hex run: not a colour literal
+      var col: GhosttyColorRgb
+      if not parseHexColor(text[a .. b], col): continue
+      sp.add (a, b + 1, col, false, false, false, false, false,
+        hexMode == "bg")

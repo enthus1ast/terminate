@@ -133,11 +133,22 @@
         (font
           (size 13)
           (style (set fsBold))))
+      (object :hexLabel Label
+        (left 16)
+        (top 42)
+        (caption "Hex colours (#rgb / #rrggbb)")
+        (focusControl hexCombo))
+      (object :hexCombo ComboBox
+        (left 240)
+        (top 38)
+        (width 120)
+        (style csDropDownList)
+        (hint "Paint #rgb/#rrggbb literals in the colour they spell: in the text (Foreground) or as the cell background (Background)"))
       (object :hlBox ScrollBox
         (left 16)
-        (top 44)
+        (top 76)
         (width 680)
-        (height 240))
+        (height 208))
       (object :addRowButton Button
         (left 16)
         (top 292)

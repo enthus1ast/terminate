@@ -136,7 +136,10 @@
 - DONE add shortcut F11 for fullscreen
 - TODO Create buttons via nif to eg write something in the terminal
     
-- TODO (LATER) also a regex for #rgb and #rrggbb 
+- DONE built-in #rgb/#rrggbb colouring: the matched literal paints in the
+    colour it spells (token-bounded, so #12345678 and x#abc stay plain).
+    Settings > Highlights > "Hex colours" switches Foreground (text) /
+    Background (cell) / Off; saved as (highlight (hex fg|bg|off))
 - DONE add to #settings: run command on every new terminal (eg tmux) —
   "Run command on new terminals" on the General page, typed into each new
   pane ~150 ms after its shell starts ({enter}/{ctrl+c}/... tokens, Enter
