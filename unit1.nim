@@ -118,6 +118,8 @@ type
     fontSize*: int      # per-terminal zoom level (Ctrl+= / Ctrl+-)
     cellW: float32
     cellH: float32
+    wheelFrac: float32  # fractional scrollback lines from small wheel deltas
+    zoomAccum: float32  # fractional Ctrl+wheel notches
     cols: int
     rows: int
     winCols: int        # size last reported to the PTY (SIGWINCH bookkeeping)
@@ -392,6 +394,8 @@ proc scrollBy*(self: TermPane, rows: int) =
   self.invalidate()
 
 # ------------------------------------------------- key mapping (SDL -> ghostty)
+
+var dbgWheelLastTs = 0.0 # debugWheel: timestamp of the previous wheel event
 
 proc mapGhosttyKey(k: Key): tuple[gk: GhosttyKey, unshifted: uint32] =
   ## nimvcl key (the SDL3 keysym value) to the libghostty-vt key code plus
@@ -1306,21 +1310,54 @@ proc newTermPane*(parent: Container = nil): TermPane =
                            dx, dy: float32, handled: var bool) =
     # Wheel towards the user (dy > 0) scrolls back into the history, three
     # lines per notch; Ctrl+wheel zooms this terminal (terminator style).
-    if self.term == nil or dy == 0: return
     when defined(debugWheel):
-      stderr.writeLine "WHEEL dy=" & $dy & " speed=" & $appConfig.scrollSpeed &
-        " t=" & $epochTime()
+      # Full wheel trace (nim c -d:release -d:debugWheel ...): every event
+      # with its classification, the ms-gap since the previous event and the
+      # scrollback offset, so a touchpad stutter can be told apart from
+      # events never arriving (gap jumps) or arriving without effect (offset
+      # unchanged, e.g. clamped at a scrollback end).
+      let dbgNow = epochTime()
+      let dbgGap = (if dbgWheelLastTs > 0: int((dbgNow - dbgWheelLastTs) * 1000) else: -1)
+      dbgWheelLastTs = dbgNow
+      let (dbgTot, dbgOff, dbgLen) =
+        (if self.term != nil: self.term.scrollbar else: (total: 0, offset: 0, len: 0))
+      stderr.writeLine "WHEEL dy=" & $dy & " dx=" & $dx &
+        " speed=" & $appConfig.scrollSpeed &
+        (if dy == 0: " liftoff" elif abs(dy) <= 1.01: " small" else: " large") &
+        " gap=" & $dbgGap & "ms sb=" & $dbgOff & "/" & $dbgTot &
+        " len=" & $dbgLen & " t=" & $dbgNow
+    if self.term == nil or dy == 0: return
     if ssCtrl in shift:
-      if dy > 0: self.zoomIn() else: self.zoomOut()
+      # Ctrl+wheel zooms this terminal. Touchpads deliver many small deltas
+      # per gesture, so zoom by accumulated notches instead of per event.
+      self.zoomAccum += dy
+      if abs(self.zoomAccum) >= 1:
+        let steps = int(self.zoomAccum)
+        self.zoomAccum -= steps.float32
+        for _ in 1..abs(steps):
+          if steps > 0: self.zoomIn() else: self.zoomOut()
       return
-    # Wheel towards the user (dy > 0) scrolls back into the history unless
-    # the app tracks the wheel (htop etc. get press+release per notch).
+    # Scroll the scrollback unless the app tracks the wheel (htop etc. get
+    # press+release per notch).
     let wb = (if dy > 0: mouseButtonFour else: mouseButtonFive)
     let down = self.mouseSeq(mouseActionPress, wb, modsOf(shift), x = 0, y = 0)
     discard self.mouseSeq(mouseActionRelease, wb, modsOf(shift), x = 0, y = 0)
     if not down:
-      # No wheel tracking: the configured number of scrollback lines per notch.
-      self.scrollBy(int(-dy * appConfig.scrollSpeed.float32))
+      # No wheel tracking: dy is in "notch equivalents" (a mouse wheel notch
+      # is exactly +/-1; SDL 3.4's X11 touchpad path divides the XInput2
+      # valuator delta by the device increment, giving small fractional
+      # deltas at ~100+ Hz whose magnitude overlaps the notches, so the two
+      # cannot be told apart by size). One unit scrolls `speed` lines; a
+      # fractional accumulator keeps slow touchpad motion (0.1 units per
+      # event) from truncating to zero lines -- that dead zone was the
+      # touchpad stutter.
+      self.wheelFrac += -dy * appConfig.scrollSpeed.float32
+      let lines = int(self.wheelFrac)
+      self.wheelFrac -= lines.float32
+      when defined(debugWheel):
+        stderr.writeLine "  -> " & $lines & " lines (frac left: " &
+          $self.wheelFrac & ")"
+      if lines != 0: self.scrollBy(lines)
 
 # ------------------------------------------------------------------ MainForm
 
