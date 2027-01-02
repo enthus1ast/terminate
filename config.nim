@@ -19,6 +19,10 @@
 ## The highlight rules carry optional style words after the colour:
 ## `(highlight (rule "TODO" "#d75f5f" bold italic underline strike blink))`.
 ##
+## The hotkey bindings ride along as `(hotkey (binding <id> <chords...>))`,
+## a chord being `ctrl`, `shift`, `alt` and a key (`t`, `space`, `f11`, `plus`,
+## `minus`, `0` ...); see the `defaultHotkeys` table in this module.
+##
 ## The values are grouped so later areas (themes, keybindings, profiles, ...)
 ## can arrive as new groups without disturbing old files: unknown or missing
 ## keys fall back to their defaults. Parsing is openparser's NIF reader.
@@ -52,6 +56,10 @@ type
     hexMode*: string       ## the built-in `#rgb`/`#rrggbb` colouring: "fg"
       ## paints the text in the colour it spells, "bg" paints the cell
       ## background, "off" disables it
+    hotkeys*: seq[tuple[id, chords: string]]
+      ## the key bindings: an action id and its chords, "ctrl+shift+c" style
+      ## (+ separated). Empty = the compiled defaults (see `defaultHotkeys`;
+      ## the settings dialog always fills this from them).
 
 const
   defaultFontSize* = 14
@@ -79,6 +87,33 @@ const
     (pattern: "DONE", fg: "#5faf87", bold: false, italic: false,
       underline: false, strike: false, blink: false)] # soft green
   defaultHexMode* = "fg"
+  defaultHotkeys*: seq[tuple[id, chords: string]] = @[
+    (id: "newTerminal", chords: "ctrl+t"),
+    (id: "closeTerminal", chords: "ctrl+w"),
+    (id: "splitVertical", chords: "ctrl+shift+e"),   # side by side
+    (id: "splitHorizontal", chords: "ctrl+shift+o"), # top/bottom
+    (id: "zoomIn", chords: "ctrl+plus ctrl+shift+plus"),
+    (id: "zoomOut", chords: "ctrl+minus"),
+    (id: "zoomReset", chords: "ctrl+0"),
+    (id: "settings", chords: "ctrl+comma"),
+    (id: "fullscreen", chords: "f11"),
+    (id: "toggleButtons", chords: "ctrl+shift+b"),
+    (id: "copySelection", chords: "ctrl+shift+c"),
+    (id: "pasteClipboard", chords: "ctrl+shift+v"),
+    (id: "copyAll", chords: "ctrl+shift+a"),
+    (id: "copyVisible", chords: "ctrl+shift+l"),
+    (id: "scrollBack", chords: "shift+pageup"),
+    (id: "scrollForward", chords: "shift+pagedown"),
+    (id: "rotateGroupsCW", chords: "ctrl+space"),
+    (id: "rotateGroupsCCW", chords: "ctrl+shift+space"),
+    (id: "swapGroupUp", chords: "shift+alt+up"),
+    (id: "swapGroupDown", chords: "shift+alt+down"),
+    (id: "swapGroupLeft", chords: "shift+alt+left"),
+    (id: "swapGroupRight", chords: "shift+alt+right"),
+    (id: "focusUp", chords: "alt+up"),
+    (id: "focusDown", chords: "alt+down"),
+    (id: "focusLeft", chords: "alt+left"),
+    (id: "focusRight", chords: "alt+right")]
 
 proc defaultConfig*(): Config =
   Config(fontSize: defaultFontSize, cursorBlink: defaultCursorBlink,
@@ -92,7 +127,8 @@ proc defaultConfig*(): Config =
          buttons: defaultButtons,
          startupCommand: defaultStartupCommand,
          highlight: defaultHighlightRules,
-         hexMode: defaultHexMode)
+         hexMode: defaultHexMode,
+         hotkeys: defaultHotkeys)
 
 var appConfig* = defaultConfig()
   ## The live settings: loaded once at startup, replaced when the settings
@@ -195,6 +231,20 @@ proc loadConfig*(path = configPath()): Config =
           if label.len == 0: label = cmd
           items.add (label: label, cmd: cmd)
       if found: result.buttons = items
+    # (hotkey (binding <id> <chords...>)); a missing group keeps the defaults,
+    # an empty one (or a binding with an id we do not know) disables it.
+    let kg = root.child("hotkey")
+    if kg != nil:
+      result.hotkeys = @[]
+      for ch in kg.items:
+        if ch.kind != nkCompound or ch.tag != "binding": continue
+        var id = ""; var chords = ""; var first = true
+        for v in ch.items:
+          if v.kind != nkStrLit: continue
+          if first: id = v.strVal; first = false
+          else: chords = v.strVal
+        if id.len > 0 and chords.len > 0:
+          result.hotkeys.add (id: id, chords: chords)
     # (highlight (rule <pattern> <#rrggbb> [bold] [italic] [underline]
     #   [strike] [blink]) ...);
     # no group means the defaults; old files without the style words keep
@@ -273,6 +323,43 @@ const
     "pageup", "pgdn", "pgdown", "pagedown", "ins", "insert", "del",
     "delete", "shift+tab"]
 
+const
+  hotkeyChords* = ["newTerminal", "closeTerminal", "splitVertical",
+    "splitHorizontal", "zoomIn", "zoomOut", "zoomReset", "settings",
+    "fullscreen", "toggleButtons", "copySelection", "pasteClipboard",
+    "copyAll", "copyVisible", "scrollBack", "scrollForward",
+    "rotateGroupsCW", "rotateGroupsCCW", "swapGroupUp", "swapGroupDown",
+    "swapGroupLeft", "swapGroupRight", "focusUp", "focusDown", "focusLeft",
+    "focusRight"]
+    ## The action ids a `(hotkey (binding ...))` may carry, in settings-dialog
+    ## order; every id starts at its compiled default (`defaultHotkeys`) and
+    ## an empty binding clears it.
+  hotkeyChordTokens* = ["ctrl", "shift", "alt"]
+    ## The modifier words a chord may carry (plus the key names below).
+
+proc normalizeChords*(s: string): string =
+  ## A chord string in canonical form: lower case, `+`-separated tokens in a
+  ## fixed order (ctrl, shift, alt, key), unknown tokens dropped, aliases
+  ## folded (`equal`/`plus` -> `plus`, `zero` -> `0`, `return` -> `enter`).
+  ## "" when nothing valid is left.
+  var mods: array[3, bool]
+  var key = ""
+  for tok in s.toLowerAscii().split('+'):
+    let t = tok.strip()
+    case t
+    of "ctrl", "control": mods[0] = true
+    of "shift": mods[1] = true
+    of "alt", "opt", "option", "meta": mods[2] = true
+    of "equal": key = "plus"
+    of "zero": key = "0"
+    of "return": key = "enter"
+    else:
+      if t.len > 0: key = t
+  if key.len == 0: return
+  for i in 0 ..< 3:
+    if mods[i]: result.add hotkeyChordTokens[i] & "+"
+  result.add key
+
 func isCtrlTok(tok: string): bool =
   ## A `{ctrl+<letter>}` token: the control byte is letter AND 31.
   tok.len == 6 and tok[0] == 'c' and tok[1] == 't' and tok[2] == 'r' and
@@ -334,6 +421,18 @@ proc saveConfig*(c: Config, path = configPath()): bool =
     outp.add "  (scrollback\n    (lines " & $c.scrollbackLines & "))\n"
     outp.add "  (scroll\n    (speed " & $c.scrollSpeed & "))\n"
     outp.add "  (theme\n    (name \"" & c.themeName & "\"))\n"
+    # NB: the comment must be a suffix of the TAG (openparser's NIF lexer
+    # rejects '#' after a list's closing paren), is a single `#text#` pair
+    # (a second '#' would start a new token, which the lexer rejects) and
+    # must not carry the control characters , ; : ( ) [ ] { } ~ @ ' " \ —
+    # the comment lexer rejects them outright.
+    outp.add "  (hotkey#Key bindings - one binding per line - each naming an "#
+    outp.add "    action and its chord. Empty chords free the keys for the "#
+    outp.add "    terminal#\n"
+    for h in c.hotkeys:
+      outp.add "    (binding " & nifStrLit(h.id) & " " &
+        nifStrLit(h.chords) & ")\n"
+    outp.add "  )\n"
     outp.add "  (minimap\n    (enabled " &
       (if c.minimapEnabled: "true" else: "false") & ")\n"
     outp.add "    (width " & $c.minimapWidth & "))\n"

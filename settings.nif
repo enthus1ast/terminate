@@ -1,7 +1,7 @@
 (.nif27)
 (form :SettingsForm Form#Preferences, opened by the gear in the status bar#
   (width 760)
-  (height 500)
+  (height 560)
   (caption "Settings")
   (borderStyle bsSingle)
   (position poMainFormCenter)
@@ -16,7 +16,7 @@
     (left 24)
     (top 52)
     (width 712)
-    (height 368)
+    (height 428)
     (object :generalPage TabSheet
       (caption "&General")
       (object :fontLabel Label
@@ -154,22 +154,51 @@
         (top 292)
         (width 180)
         (caption "+ Add highlight")
-        (onClick addRowClick))))
+        (onClick addRowClick)))
+    (object :hotkeysPage TabSheet
+      (caption "&Hotkeys")
+      (object :hkLabel Label
+        (left 16)
+        (top 12)
+        (width 680)
+        (caption "Keyboard shortcuts: rebind an action, or clear its chord to free the keys")
+        (font
+          (size 13)
+          (style (set fsBold))))
+      (object :hkHint Label
+        (left 16)
+        (top 42)
+        (width 680)
+        (height 36)
+        (caption "Chords look like ctrl+shift+c: ctrl/shift/alt plus a key (letter, digit, f1-f12, up/down/left/right, pageup/pagedown, space, comma, plus, minus ...); + separates the parts")
+        (font
+          (size 12)))
+      (object :hkBox ScrollBox
+        (left 16)
+        (top 84)
+        (width 680)
+        (height 224))
+      (object :hkResetButton Button
+        (left 16)
+        (top 316)
+        (width 220)
+        (caption "Reset all to defaults")
+        (onClick hkResetClick))))
   (object :noteLabel Label
     (left 24)
-    (top 430)
+    (top 490)
     (width 712)
     (caption "Applies to open terminals; saved to config.nif."))
   (object :okButton Button
     (left 556)
-    (top 458)
+    (top 518)
     (width 84)
     (caption "OK")
     (isDefault (true))
     (onClick okClick))
   (object :cancelButton Button
     (left 652)
-    (top 458)
+    (top 518)
     (width 84)
     (caption "Cancel")
     (isCancel (true))

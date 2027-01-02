@@ -74,7 +74,15 @@
 - DONE Scroll speed configurable (Wheel speed in the settings dialog,
   (scroll (speed N)) in config.nif, 1..20 lines per notch)
 - TODO Settings menu / more settings
-    - Hotkeys (stored in config.nif)
+    - DONE Hotkeys: a "Hotkeys" page in the settings dialog lists every
+      action (new/close terminal, splits, zoom, copy/paste, tab-group
+      rotate/swap, focus arrows, fullscreen, settings, button bar, ...)
+      with an editable chord (ctrl/shift/alt + key, e.g. ctrl+shift+c);
+      persisted as (hotkey (binding <id> "chords")) in config.nif, applied
+      live -- FormKeyDown and the pane's key handler look the chord up in
+      the binding list instead of hard-coded keys; an empty chord frees the
+      keys for the shell; "Reset all to defaults" restores them
+    TODO LATER: a press-to-record chord capture instead of typing
 - DONE close terminate when the last terminal is closed (closing a panel now
   also moves focus to a remaining one instead of losing it)
 - TODO create "omni bar" with all commands commands "ctrl + shift + p"

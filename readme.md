@@ -74,6 +74,12 @@ Global, continued:
 Dropping files onto a terminal inserts their paths at the pane under the
 pointer, shell-quoted when they contain special characters, as if typed.
 
+Every shortcut above is configurable: Settings → Hotkeys lists all the
+actions with an editable chord (`ctrl`/`shift`/`alt` plus a key, joined with
+`+`, eg `ctrl+shift+c`), persisted as `(hotkey (binding <id> "chords"))` in
+config.nif; an empty chord frees the keys for the shell, and "Reset all to
+defaults" restores the table above.
+
 Everything else is forwarded to the shell in the focused terminal.
 Settings — font size, cursor blink, scrollback, scroll speed, theme, minimap
 (toggle + width), command buttons (enable + per-row label/command with

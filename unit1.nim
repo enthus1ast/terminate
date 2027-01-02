@@ -163,10 +163,10 @@ type
     hoverRow: int = -1  # viewport row the hovered link sits on (-1 = none);
       # the link is underlined only while the pointer is on it
     ownerExit*: proc(self: TermPane)  # the shell died: owner closes the panel
-    ownerTabRotate*: proc(self: TermPane, backward: bool)  # Ctrl+Space /
-      ## Ctrl+Shift+Space: owner rotates the groups that way
-    ownerTabMove*: proc(self: TermPane, kv: uint32)  # Shift+Alt+arrows: owner
-      ## swaps the active group with the neighbouring one
+    ownerHotkey*: proc(self: TermPane, id: string): bool
+      ## A configurable hotkey fired while this pane had focus; the owner
+      ## runs the action and answers whether it claimed the key (false =
+      ## the pane keeps it, eg for the PTY).
 
 method canFocus*(p: TermPane): bool = p.isVisible and p.isEnabled
 
@@ -1182,6 +1182,56 @@ method paint(self: TermPane, c: Canvas) =
   c.frameRect(rectF(0, 0, self.width, self.height),
               self.theme.borderStrong, 1)
 
+func chordHas(h: string, chord: string): bool =
+  ## True when the binding string `h` carries `chord`. A chord itself uses
+  ## `+` between modifier and key (`ctrl+t`), so several chords of one
+  ## binding are separated by whitespace instead.
+  for tok in h.split({' ', ','}):
+    if tok.len > 0 and tok == chord: return true
+  false
+
+proc hotkeyIdFor(key: uint32, shift: ShiftState): string =
+  ## The action bound to a key event ("" when nothing is bound to it): the
+  ## chord is built from the SDL key code and the shift state, modifiers
+  ## included, in the config's canonical order (ctrl, shift, alt, key).
+  var mods = 0
+  if ssCtrl in shift: mods = mods or 1
+  if ssShift in shift: mods = mods or 2
+  if ssAlt in shift: mods = mods or 4
+  var keyName = ""
+  if key == 0x40000052'u32: keyName = "up"
+  elif key == 0x40000051'u32: keyName = "down"
+  elif key == 0x40000050'u32: keyName = "left"
+  elif key == 0x4000004f'u32: keyName = "right"
+  elif key == 0x40000048'u32: keyName = "home"
+  elif key == 0x4000004d'u32: keyName = "delete"
+  elif key == 0x4000004e'u32: keyName = "pagedown"
+  elif key == 0x4000004b'u32: keyName = "pageup"
+  elif key == 0x40000049'u32: keyName = "insert"
+  elif key >= 0x4000003a'u32 and key <= 0x40000045'u32:
+    keyName = "f" & $(key - 0x40000039'u32)   # SDL F1..F12, contiguous
+  elif key == 0x20'u32: keyName = "space"
+  elif key == 0x2c'u32: keyName = "comma"
+  elif key == 0x3d'u32 or key == 0x2b'u32: keyName = "plus"
+  elif key == 0x2d'u32: keyName = "minus"
+  elif key >= 0x30'u32 and key <= 0x39'u32: keyName = $chr(key)
+  elif key >= 97'u32 and key <= 122'u32: keyName = $chr(key)
+  elif key >= 65'u32 and key <= 90'u32: keyName = $chr(int(key) + 32)  # letters arrive lowercased in nimvcl, fold just in case
+  elif key == 0x40000057'u32: keyName = "plus"   # keypad +
+  elif key == 0x40000056'u32: keyName = "minus"  # keypad -
+  else: return ""
+  var chord = ""
+  if (mods and 1) != 0: chord.add "ctrl+"
+  if (mods and 2) != 0: chord.add "shift+"
+  if (mods and 4) != 0: chord.add "alt+"
+  chord.add keyName
+  # Exact match against the binding's chord list (whitespace separated; a
+  # chord itself uses `+` between modifier and key).
+  for h in appConfig.hotkeys:
+    if h.chords.len == 0: continue
+    if chordHas(h.chords, chord): return h.id
+  ""
+
 proc newTermPane*(parent: Container = nil): TermPane =
   ## The formload constructor for the custom `TermPaint`-style control.
   new result
@@ -1197,50 +1247,12 @@ proc newTermPane*(parent: Container = nil): TermPane =
     # previous combo is stale now.
     self.swallowText = false
     if self.term == nil: return
-    # Scrollback: Shift+PageUp/PageDown scroll the viewport instead of
-    # reaching the shell (terminator behaviour).
+    # Configurable hotkeys: the owner looks the chord up in the binding list
+    # (config.nif, `(hotkey (binding ...))`) and claims it when an action is
+    # bound. Everything else stays with the pane (and, below, the shell).
     let kv = uint32(key)
-    if shift == {ssShift} and (kv == 0x4000004b'u32 or kv == 0x4000004e'u32):
-      self.scrollBy(if kv == 0x4000004b'u32: -self.rows else: self.rows)
-      key = Key(0)
-      return
-    # Copy/paste: Ctrl+Shift+C / Ctrl+Shift+V (gnome-terminal convention:
-    # plain Ctrl+C stays SIGINT for the app on the selection).
-    if ssCtrl in shift and ssShift in shift:
-      if kv == 0x63'u32 or kv == 0x43'u32: # c / C
-        self.copySel()
-        key = Key(0)
-        return
-      if kv == 0x76'u32 or kv == 0x56'u32: # v / V
-        let text = Application.clipboard
-        if text.len > 0: self.sendToPty(text)
-        key = Key(0)
-        return
-      if kv == 0x61'u32 or kv == 0x41'u32: # a / A: whole session
-        self.copyAll()
-        key = Key(0)
-        return
-      if kv == 0x6c'u32 or kv == 0x4c'u32: # l / L: visible screen
-        self.copyVisible()
-        key = Key(0)
-        return
-    # Tab commands reserved from the PTY: Ctrl+Space (Shift: anti-clockwise)
-    # rotates the tab groups, Shift+Alt+arrows swap the active group with its
-    # neighbour. The owner claims them like the other app-level shortcuts;
-    # everything else stays with the shell.
-    if kv == 0x20'u32 and ssAlt notin shift:
-      if shift * {ssCtrl, ssShift} == {ssCtrl}:
-        if self.ownerTabRotate != nil: self.ownerTabRotate(self, false)
-        key = Key(0)
-        return
-      elif shift * {ssCtrl, ssShift} == {ssCtrl, ssShift}:
-        if self.ownerTabRotate != nil: self.ownerTabRotate(self, true)
-        key = Key(0)
-        return
-    if shift * {ssShift, ssAlt} == {ssShift, ssAlt} and
-        (kv == 0x40000052'u32 or kv == 0x40000051'u32 or
-         kv == 0x4000004f'u32 or kv == 0x40000050'u32):
-      if self.ownerTabMove != nil: self.ownerTabMove(self, kv)
+    if self.ownerHotkey != nil and
+        self.ownerHotkey(self, hotkeyIdFor(kv, shift)):
       key = Key(0)
       return
     let (gk, unshifted) = mapGhosttyKey(key)
@@ -1660,6 +1672,11 @@ proc swapActiveGroup(self: MainForm, kv: uint32) =
   self.Dock1.invalidate()
   g.activate()
 
+proc runHotkey(self: MainForm, id: string, p: TermPane = nil): bool
+  ## fwd: runs the action a configurable hotkey stands for (defined below
+  ## next to FormKeyDown); `p` is the pane the key came from when the pane
+  ## asked (nil = act on the active pane)
+
 proc newShellPane(self: MainForm, site: DockSite): TermPane =
   ## A new terminal panel, docked as a tab of the site's first group.
   inc self.shellNo
@@ -1672,8 +1689,7 @@ proc newShellPane(self: MainForm, site: DockSite): TermPane =
     let pn = p.panelOf()
     if pn != nil: self.closePanel(pn)
     else: p.shutdown()
-  pane.ownerTabRotate = proc(p: TermPane, backward: bool) = self.rotateTabs(backward)
-  pane.ownerTabMove = proc(p: TermPane, kv: uint32) = self.swapActiveGroup(kv)
+  pane.ownerHotkey = proc(p: TermPane, id: string): bool = self.runHotkey(id, p)
   pane.startShell()
   pane.startStartupCommand()
   self.panels.add panel
@@ -1730,6 +1746,101 @@ proc focusNeighbor(self: MainForm, dirX, dirY: int) =
       best = p
   if best != nil: best.activate(focus = true)
 
+proc runHotkey(self: MainForm, id: string, p: TermPane = nil): bool =
+  ## Run the action bound to `id`; false when there is no action (the chord
+  ## stays with the terminal). `p` is the pane the key came from when the
+  ## pane asked; the pane-level actions fall back to the active pane.
+  var tp = p
+  if tp == nil: tp = self.activePane()
+  case id
+  of "newTerminal":
+    # a split to the right (this app is split-only)
+    let target = self.Dock1.activePanel
+    if target != nil:
+      discard self.newShellPane(self.Dock1)
+      let panel = self.panels[^1]
+      self.Dock1.dock(panel, target, dsRight, 0.5)
+      panel.activate(focus = true)
+    else:
+      discard self.newShellPane(self.Dock1)
+  of "closeTerminal":
+    let g = self.Dock1.activePanel
+    if g == nil: return false
+    self.closePanel(g)
+  of "splitVertical":   # side by side, like terminator
+    let target = self.Dock1.activePanel
+    if target == nil: return false
+    discard self.newShellPane(self.Dock1)
+    let panel = self.panels[^1]
+    self.Dock1.dock(panel, target, dsRight, 0.5)
+    panel.activate(focus = true)
+  of "splitHorizontal": # top/bottom
+    let target = self.Dock1.activePanel
+    if target == nil: return false
+    discard self.newShellPane(self.Dock1)
+    let panel = self.panels[^1]
+    self.Dock1.dock(panel, target, dsBottom, 0.5)
+    panel.activate(focus = true)
+  of "zoomIn":
+    if tp != nil: tp.zoomIn()
+  of "zoomOut":
+    if tp != nil: tp.zoomOut()
+  of "zoomReset":
+    if tp != nil: tp.zoomReset()
+  of "settings":
+    self.openSettings()
+  of "fullscreen":
+    self.fullScreen = not self.fullScreen
+  of "toggleButtons":
+    # Reload from disk first: another running instance may have saved since
+    # this one started, and the save below must not clobber that.
+    appConfig = loadConfig()
+    appConfig.buttonsVisible = not appConfig.buttonsVisible
+    discard saveConfig(appConfig)
+    for p in self.panels:
+      if p.content of TermPane:
+        let tp = TermPane(p.content)
+        if tp.btnBar != nil: tp.btnBar.visible = appConfig.buttonsVisible
+        tp.invalidate()
+  of "rotateGroupsCW": self.rotateTabs(false)
+  of "rotateGroupsCCW": self.rotateTabs(true)
+  # Pane-level actions (the pane's key event passes itself along; with no
+  # pane they act on the active one).
+  of "scrollBack":
+    if tp == nil: return false
+    tp.scrollBy(-tp.rows)
+  of "scrollForward":
+    if tp == nil: return false
+    tp.scrollBy(tp.rows)
+  of "copySelection":
+    if tp == nil: return false
+    tp.copySel()
+  of "pasteClipboard":
+    if tp == nil: return false
+    let text = Application.clipboard
+    if text.len > 0: tp.sendToPty(text)
+  of "copyAll":
+    if tp == nil: return false
+    tp.copyAll()
+  of "copyVisible":
+    if tp == nil: return false
+    tp.copyVisible()
+  of "swapGroupUp": self.swapActiveGroup(0x40000052'u32)
+  of "swapGroupDown": self.swapActiveGroup(0x40000051'u32)
+  of "swapGroupLeft": self.swapActiveGroup(0x40000050'u32)
+  of "swapGroupRight": self.swapActiveGroup(0x4000004f'u32)
+  of "focusUp": self.focusNeighbor(0, -1)
+  of "focusDown": self.focusNeighbor(0, 1)
+  of "focusLeft": self.focusNeighbor(-1, 0)
+  of "focusRight": self.focusNeighbor(1, 0)
+  else: return false
+  true
+
+
+proc hotkeyId(self: MainForm, key: uint32, shift: ShiftState): string =
+  ## The action bound to a key event ("" when nothing is bound to it).
+  hotkeyIdFor(key, shift)
+
 proc FormCreate(self: MainForm, sender: Control) =
   # App shortcuts (Ctrl+W, Ctrl+T, Ctrl+=, Alt+arrows, ...) must run before
   # the focused terminal swallows every key into the PTY, so let the form
@@ -1758,8 +1869,7 @@ proc FormCreate(self: MainForm, sender: Control) =
     let pn = p.panelOf()
     if pn != nil: self.closePanel(pn)
     else: p.shutdown()
-  pane.ownerTabRotate = proc(p: TermPane, backward: bool) = self.rotateTabs(backward)
-  pane.ownerTabMove = proc(p: TermPane, kv: uint32) = self.swapActiveGroup(kv)
+  pane.ownerHotkey = proc(p: TermPane, id: string): bool = self.runHotkey(id, p)
   pane.startShell()
   pane.startStartupCommand()   # same as newShellPane: the form-file shell too
   self.panels.add self.Shell1
@@ -1807,123 +1917,9 @@ proc FormShow(self: MainForm, sender: Control) =
 proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
                  shift: ShiftState) =
   ## Application shortcuts; everything else is forwarded to the focused pane.
-  let kc = key.uint32
-  let ctrl = ssCtrl in shift
-  proc paneShortcut(kc: uint32): bool =
-    # Ctrl+Shift+letter for the letter keys (no Ctrl modifier needed)
-    ssShift in shift and kc >= 97'u32 and kc <= 122'u32
-  if kc == 0x40000044'u32 and shift == {}:  # bare F11 — toggle fullscreen
-    self.fullScreen = not self.fullScreen
-    key = Key(0)
-    return
-  if ctrl and ssShift in shift:
-    case kc
-    of 0x20'u32: # space — rotate the tab groups anti-clockwise
-      self.rotateTabs(true)
-      key = Key(0)
-      return
-    of 101'u32: # e — split vertically (side by side), like terminator
-      let target = self.Dock1.activePanel
-      if target != nil:
-        discard self.newShellPane(self.Dock1)
-        let panel = self.panels[^1]
-        self.Dock1.dock(panel, target, dsRight, 0.5)
-        panel.activate(focus = true)
-        key = Key(0)
-        return
-    of 111'u32: # o — split horizontally (top/bottom)
-      let target = self.Dock1.activePanel
-      if target != nil:
-        discard self.newShellPane(self.Dock1)
-        let panel = self.panels[^1]
-        self.Dock1.dock(panel, target, dsBottom, 0.5)
-        panel.activate(focus = true)
-        key = Key(0)
-        return
-    of 61'u32, 43'u32, 0x40000057'u32: # = / + (shifted) and keypad +: zoom in
-      let p = self.activePane()
-      if p != nil: p.zoomIn()
-      key = Key(0)
-      return
-    of 45'u32, 0x40000056'u32: # - and keypad -: zoom out
-      let p = self.activePane()
-      if p != nil: p.zoomOut()
-      key = Key(0)
-      return
-    of 48'u32: # 0: reset the zoom of this terminal
-      let p = self.activePane()
-      if p != nil: p.zoomReset()
-      key = Key(0)
-      return
-    of 98'u32: # b — toggle the command button bar (persisted)
-      # Reload from disk first: another running instance may have saved
-      # since this one started, and the save below must not clobber that.
-      appConfig = loadConfig()
-      appConfig.buttonsVisible = not appConfig.buttonsVisible
-      discard saveConfig(appConfig)
-      for p in self.panels:
-        if p.content of TermPane:
-          let tp = TermPane(p.content)
-          if tp.btnBar != nil: tp.btnBar.visible = appConfig.buttonsVisible
-          tp.invalidate()
-      key = Key(0)
-      return
-    else: discard
-  elif ssAlt in shift and ssShift in shift:
-    # Shift+Alt+arrow: swap the active group with its neighbour.
-    case kc
-    of 0x40000052'u32, 0x40000051'u32, 0x40000050'u32, 0x4000004f'u32:
-      self.swapActiveGroup(kc); key = Key(0); return
-    else: discard
-  elif ssAlt in shift:
-    # Terminator-style Alt+arrow: move between terminals.
-    case kc
-    of 0x40000052'u32: self.focusNeighbor(0, -1); key = Key(0); return
-    of 0x40000051'u32: self.focusNeighbor(0, 1); key = Key(0); return
-    of 0x40000050'u32: self.focusNeighbor(-1, 0); key = Key(0); return  # left
-    of 0x4000004f'u32: self.focusNeighbor(1, 0); key = Key(0); return   # right
-    else: discard
-  elif ctrl:
-    case kc
-    of 116'u32: # t — new terminal: a split to the right (this app is split-only)
-      let target = self.Dock1.activePanel
-      if target != nil:
-        discard self.newShellPane(self.Dock1)
-        let panel = self.panels[^1]
-        self.Dock1.dock(panel, target, dsRight, 0.5)
-        panel.activate(focus = true)
-      else:
-        discard self.newShellPane(self.Dock1)
-      key = Key(0)
-      return
-    of 119'u32: # w — close the active terminal
-      let g = self.Dock1.activePanel
-      if g != nil:
-        self.closePanel(g)
-        key = Key(0)
-        return
-    of 61'u32, 43'u32, 0x40000057'u32: # = / + and keypad +: zoom in
-      let p = self.activePane()
-      if p != nil: p.zoomIn()
-      key = Key(0)
-      return
-    of 45'u32, 0x40000056'u32: # - and keypad -: zoom out
-      let p = self.activePane()
-      if p != nil: p.zoomOut()
-      key = Key(0)
-      return
-    of 48'u32: # 0: reset the zoom of this terminal
-      let p = self.activePane()
-      if p != nil: p.zoomReset()
-      key = Key(0)
-      return
-    of 0x2c'u32: # , — settings dialog (same as the gear in the status bar)
-      self.openSettings()
-      key = Key(0)
-      return
-    of 0x20'u32: # space — rotate the tab groups clockwise
-      self.rotateTabs(false)
-      key = Key(0)
-      return
-    else: discard
-  elif paneShortcut(kc): discard # reserved; no bindings yet
+  ## The bindings live in the config (`(hotkey (binding ...))`, see
+  ## `defaultHotkeys` in config.nim): a chord is looked up by id and the
+  ## matching action runs; an unbound chord stays with the shell.
+  let id = self.hotkeyId(key.uint32, shift)
+  if id.len == 0: return
+  if self.runHotkey(id): key = Key(0)
