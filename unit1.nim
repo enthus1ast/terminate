@@ -16,6 +16,9 @@
 ##   Ctrl+= / Ctrl+-   zoom the active terminal in/out (per terminal)
 ##   Ctrl+0            reset that terminal's font size
 ##   Ctrl+,            open the settings dialog
+##   Ctrl+Space        rotate the tab groups of the active split by one
+##   Shift+Alt+arrows  move the active tab to the neighbouring tab group
+##                     (nothing happens when there is none that way)
 ##   F11               toggle the window's fullscreen
 {.push warning[UnusedImport]: off.}
 import std/[os, osproc, sequtils, strutils, times]
@@ -159,6 +162,9 @@ type
     hoverRow: int = -1  # viewport row the hovered link sits on (-1 = none);
       # the link is underlined only while the pointer is on it
     ownerExit*: proc(self: TermPane)  # the shell died: owner closes the panel
+    ownerTabRotate*: proc(self: TermPane)  # Ctrl+Space: owner rotates the groups
+    ownerTabMove*: proc(self: TermPane, kv: uint32)  # Shift+Alt+arrows: owner
+      ## moves the active tab to the neighbouring group
 
 method canFocus*(p: TermPane): bool = p.isVisible and p.isEnabled
 
@@ -1216,6 +1222,20 @@ proc newTermPane*(parent: Container = nil): TermPane =
         self.copyVisible()
         key = Key(0)
         return
+    # Tab commands reserved from the PTY: Ctrl+Space rotates the tab groups,
+    # Shift+Alt+arrows move the active tab between groups. The owner
+    # claims them like the other app-level shortcuts; everything else stays
+    # with the shell.
+    if shift * {ssCtrl, ssShift, ssAlt} == {ssCtrl} and kv == 0x20'u32:
+      if self.ownerTabRotate != nil: self.ownerTabRotate(self)
+      key = Key(0)
+      return
+    if shift * {ssShift, ssAlt} == {ssShift, ssAlt} and
+        (kv == 0x40000052'u32 or kv == 0x40000051'u32 or
+         kv == 0x4000004f'u32 or kv == 0x40000050'u32):
+      if self.ownerTabMove != nil: self.ownerTabMove(self, kv)
+      key = Key(0)
+      return
     let (gk, unshifted) = mapGhosttyKey(key)
     if gk == keyUnidentified: return   # modifiers and keys we do not send
     let mods = modsOf(shift)
@@ -1554,6 +1574,70 @@ proc linkNote(self: MainForm, p: TermPane, uri: string) =
   ## Show (or clear) the hovered OSC 8 hyperlink in the status bar.
   self.setStatus(uri)
 
+proc rotateTabs(self: MainForm) =
+  ## Ctrl+Space: rotate the tab GROUPS by one — the first child of the split
+  ## that holds the active group becomes the last one (groups keep their
+  ## sizes and the active panel keeps its focus).
+  let g = self.Dock1.activePanel
+  if g == nil: return
+  let grp = g.group
+  if grp == nil: return
+  var sp: DockSplit = nil
+  var n = grp.parent
+  while n != nil and n != self.Dock1:
+    if n of DockSplit: sp = DockSplit(n)
+    n = n.parent
+  if sp == nil: return
+  sp.rotateChildren()
+  self.Dock1.relayout()
+  self.Dock1.invalidate()
+
+proc neighborGroup(self: MainForm, g: DockTabs, dx, dy: int): DockTabs =
+  ## The group that lies in direction (dx, dy) of g and overlaps it on the
+  ## perpendicular axis (the nearest one wins); nil when there is none.
+  let site = self.Dock1
+  let gr = site.groupRect(g)
+  if gr.isEmpty(): return nil
+  let gcx = gr.x + gr.w / 2
+  let gcy = gr.y + gr.h / 2
+  var bestDist = float32.high
+  for other in site.groups:
+    if other == g: continue
+    let r = site.groupRect(other)
+    if r.isEmpty(): continue
+    let ocx = r.x + r.w / 2
+    let ocy = r.y + r.h / 2
+    let along = (ocx - gcx) * dx.float32 + (ocy - gcy) * dy.float32
+    if along <= 0: continue
+    # overlap on the PERPENDICULAR axis (side-by-side groups do not overlap
+    # on the axis of travel, so intersect() cannot be used here)
+    let overlap =
+      if dx != 0: min(gr.y + gr.h, r.y + r.h) - max(gr.y, r.y)
+      else: min(gr.x + gr.w, r.x + r.w) - max(gr.x, r.x)
+    if overlap <= 0: continue
+    if along < bestDist:
+      bestDist = along
+      result = other
+
+proc moveActiveTab(self: MainForm, kv: uint32) =
+  ## Shift+Alt+arrows: move the active tab between TAB GROUPS — it always
+  ## travels to the nearest group in that direction (joining that group's
+  ## tabs); nothing happens when there is no neighbour that way.
+  let g = self.Dock1.activePanel
+  if g == nil: return
+  let grp = g.group
+  if grp == nil: return
+  let (dx, dy) = case kv
+    of 0x40000050'u32: (-1, 0)  # left
+    of 0x4000004f'u32: (1, 0)   # right
+    of 0x40000052'u32: (0, -1)  # up
+    of 0x40000051'u32: (0, 1)   # down
+    else: return
+  let target = self.neighborGroup(grp, dx, dy)
+  if target == nil: return
+  self.Dock1.dock(g, target, dsCenter)
+  g.activate(focus = true)
+
 proc newShellPane(self: MainForm, site: DockSite): TermPane =
   ## A new terminal panel, docked as a tab of the site's first group.
   inc self.shellNo
@@ -1566,6 +1650,8 @@ proc newShellPane(self: MainForm, site: DockSite): TermPane =
     let pn = p.panelOf()
     if pn != nil: self.closePanel(pn)
     else: p.shutdown()
+  pane.ownerTabRotate = proc(p: TermPane) = self.rotateTabs()
+  pane.ownerTabMove = proc(p: TermPane, kv: uint32) = self.moveActiveTab(kv)
   pane.startShell()
   pane.startStartupCommand()
   self.panels.add panel
@@ -1650,6 +1736,8 @@ proc FormCreate(self: MainForm, sender: Control) =
     let pn = p.panelOf()
     if pn != nil: self.closePanel(pn)
     else: p.shutdown()
+  pane.ownerTabRotate = proc(p: TermPane) = self.rotateTabs()
+  pane.ownerTabMove = proc(p: TermPane, kv: uint32) = self.moveActiveTab(kv)
   pane.startShell()
   pane.startStartupCommand()   # same as newShellPane: the form-file shell too
   self.panels.add self.Shell1
@@ -1755,6 +1843,12 @@ proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
       key = Key(0)
       return
     else: discard
+  elif ssAlt in shift and ssShift in shift:
+    # Shift+Alt+arrow: move the active tab to the neighbouring group.
+    case kc
+    of 0x40000052'u32, 0x40000051'u32, 0x40000050'u32, 0x4000004f'u32:
+      self.moveActiveTab(kc); key = Key(0); return
+    else: discard
   elif ssAlt in shift:
     # Terminator-style Alt+arrow: move between terminals.
     case kc
@@ -1799,6 +1893,10 @@ proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
       return
     of 0x2c'u32: # , — settings dialog (same as the gear in the status bar)
       self.openSettings()
+      key = Key(0)
+      return
+    of 0x20'u32: # space — rotate the tab groups of the active split
+      self.rotateTabs()
       key = Key(0)
       return
     else: discard
