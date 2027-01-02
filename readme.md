@@ -65,6 +65,11 @@ Global, continued:
 | Action | Shortcut |
 |--------|----------|
 | Toggle the command button bar | `Ctrl+Shift+B` |
+| Copy the whole session (scrollback + screen) | `Ctrl+Shift+A` |
+| Copy just the visible screen | `Ctrl+Shift+L` |
+| Rotate all tab groups clockwise (each takes the next one's slot) | `Ctrl+Space` |
+| Rotate all tab groups anti-clockwise | `Ctrl+Shift+Space` |
+| Swap the active tab group with the neighbouring one | `Shift+Alt+arrows` |
 
 Dropping files onto a terminal inserts their paths at the pane under the
 pointer, shell-quoted when they contain special characters, as if typed.
