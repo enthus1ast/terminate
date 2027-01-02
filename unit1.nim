@@ -22,6 +22,7 @@ import nimvcl/dsl/formload
 # nimrad: imports begin
 import nimvcl/core/fdwatch
 import nimvcl/controls/button
+import nimvcl/controls/hint   ## tooltips: Control.hint popups on hover
 import nimvcl/controls/docking
 import nimvcl/controls/flowpanel
 import nimvcl/controls/paintbox
@@ -689,6 +690,7 @@ proc rebuildButtons*(self: TermPane) =
       let b = newButton(self.btnBar, def.label)
       b.autoSize = true
       b.tabStop = false   # the terminal keeps the Tab traversal to itself
+      b.hint = def.cmd    # the whole command on hover (the label is a caption)
       b.onClick = buttonHandler(self2, def.cmd)
     self.btnBar.visible = appConfig.buttonsVisible
   self.invalidate()
