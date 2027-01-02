@@ -125,14 +125,13 @@
 - DONE copy the visible terminal into the clipboard (Ctrl+Shift+L): a
   selection spanning the viewport rows (viewport-space refs), same formatter
 - TODO do a "config reload" feature + add a button (reload) to the settings menu
-- DONE "rotate" the tab groups: Ctrl+Space moves the first child (group) of
-  the split holding the active group to the end (sizes keep their weights,
-  focus stays put)
-- DONE move a tab between groups: Shift+Alt+up/down/left/right always moves
-  the active tab to the neighbouring tab group (nearest group in that
-  direction with an overlap); no neighbour that way = nothing happens.
-  Both keys are claimed in TermPane.onKeyDown via owner hooks (the pane would
-  otherwise encode them for the PTY), plus the form-level branches for
-  unfocused panes
+- DONE "rotate" the tab groups: Ctrl+Space rotates the groups of the split
+  holding the active group — the last group takes the first slot (sizes keep
+  their weights via DockSplit.rotateChildren, focus stays put)
+- DONE swap tab groups: Shift+Alt+up/down/left/right swaps the active group
+  with the neighbouring group in that direction (DockSite.swapNodes);
+  no neighbour that way = nothing happens. Both keys are claimed in
+  TermPane.onKeyDown via owner hooks (the pane would otherwise encode them
+  for the PTY), plus the form-level branches for unfocused panes
 - TODO move a tab WITHIN its own group (reorder tabs with a hotkey — needs a
   new binding, e.g. Ctrl+Shift+arrows)

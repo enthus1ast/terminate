@@ -16,9 +16,9 @@
 ##   Ctrl+= / Ctrl+-   zoom the active terminal in/out (per terminal)
 ##   Ctrl+0            reset that terminal's font size
 ##   Ctrl+,            open the settings dialog
-##   Ctrl+Space        rotate the tab groups of the active split by one
-##   Shift+Alt+arrows  move the active tab to the neighbouring tab group
-##                     (nothing happens when there is none that way)
+##   Ctrl+Space        rotate the tab groups of the active split (the last
+##                     group takes the first slot)
+##   Shift+Alt+arrows  swap the active tab group with the neighbouring one
 ##   F11               toggle the window's fullscreen
 {.push warning[UnusedImport]: off.}
 import std/[os, osproc, sequtils, strutils, times]
@@ -164,7 +164,7 @@ type
     ownerExit*: proc(self: TermPane)  # the shell died: owner closes the panel
     ownerTabRotate*: proc(self: TermPane)  # Ctrl+Space: owner rotates the groups
     ownerTabMove*: proc(self: TermPane, kv: uint32)  # Shift+Alt+arrows: owner
-      ## moves the active tab to the neighbouring group
+      ## swaps the active group with the neighbouring one
 
 method canFocus*(p: TermPane): bool = p.isVisible and p.isEnabled
 
@@ -1223,7 +1223,7 @@ proc newTermPane*(parent: Container = nil): TermPane =
         key = Key(0)
         return
     # Tab commands reserved from the PTY: Ctrl+Space rotates the tab groups,
-    # Shift+Alt+arrows move the active tab between groups. The owner
+    # Shift+Alt+arrows swap the active group with its neighbour. The owner
     # claims them like the other app-level shortcuts; everything else stays
     # with the shell.
     if shift * {ssCtrl, ssShift, ssAlt} == {ssCtrl} and kv == 0x20'u32:
@@ -1575,9 +1575,9 @@ proc linkNote(self: MainForm, p: TermPane, uri: string) =
   self.setStatus(uri)
 
 proc rotateTabs(self: MainForm) =
-  ## Ctrl+Space: rotate the tab GROUPS by one — the first child of the split
-  ## that holds the active group becomes the last one (groups keep their
-  ## sizes and the active panel keeps its focus).
+  ## Ctrl+Space: rotate the tab GROUPS of the split that holds the active
+  ## group: the last group takes the first slot (sizes keep their weights,
+  ## the active panel keeps its focus).
   let g = self.Dock1.activePanel
   if g == nil: return
   let grp = g.group
@@ -1619,10 +1619,10 @@ proc neighborGroup(self: MainForm, g: DockTabs, dx, dy: int): DockTabs =
       bestDist = along
       result = other
 
-proc moveActiveTab(self: MainForm, kv: uint32) =
-  ## Shift+Alt+arrows: move the active tab between TAB GROUPS — it always
-  ## travels to the nearest group in that direction (joining that group's
-  ## tabs); nothing happens when there is no neighbour that way.
+proc swapActiveGroup(self: MainForm, kv: uint32) =
+  ## Shift+Alt+arrows: the active tab GROUP swaps places with the group that
+  ## lies in that direction (the nearest one with an overlap); nothing happens
+  ## when there is no neighbour that way.
   let g = self.Dock1.activePanel
   if g == nil: return
   let grp = g.group
@@ -1635,8 +1635,10 @@ proc moveActiveTab(self: MainForm, kv: uint32) =
     else: return
   let target = self.neighborGroup(grp, dx, dy)
   if target == nil: return
-  self.Dock1.dock(g, target, dsCenter)
-  g.activate(focus = true)
+  self.Dock1.swapNodes(grp, target)
+  self.Dock1.relayout()
+  self.Dock1.invalidate()
+  g.activate()
 
 proc newShellPane(self: MainForm, site: DockSite): TermPane =
   ## A new terminal panel, docked as a tab of the site's first group.
@@ -1651,7 +1653,7 @@ proc newShellPane(self: MainForm, site: DockSite): TermPane =
     if pn != nil: self.closePanel(pn)
     else: p.shutdown()
   pane.ownerTabRotate = proc(p: TermPane) = self.rotateTabs()
-  pane.ownerTabMove = proc(p: TermPane, kv: uint32) = self.moveActiveTab(kv)
+  pane.ownerTabMove = proc(p: TermPane, kv: uint32) = self.swapActiveGroup(kv)
   pane.startShell()
   pane.startStartupCommand()
   self.panels.add panel
@@ -1737,7 +1739,7 @@ proc FormCreate(self: MainForm, sender: Control) =
     if pn != nil: self.closePanel(pn)
     else: p.shutdown()
   pane.ownerTabRotate = proc(p: TermPane) = self.rotateTabs()
-  pane.ownerTabMove = proc(p: TermPane, kv: uint32) = self.moveActiveTab(kv)
+  pane.ownerTabMove = proc(p: TermPane, kv: uint32) = self.swapActiveGroup(kv)
   pane.startShell()
   pane.startStartupCommand()   # same as newShellPane: the form-file shell too
   self.panels.add self.Shell1
@@ -1844,10 +1846,10 @@ proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
       return
     else: discard
   elif ssAlt in shift and ssShift in shift:
-    # Shift+Alt+arrow: move the active tab to the neighbouring group.
+    # Shift+Alt+arrow: swap the active group with its neighbour.
     case kc
     of 0x40000052'u32, 0x40000051'u32, 0x40000050'u32, 0x4000004f'u32:
-      self.moveActiveTab(kc); key = Key(0); return
+      self.swapActiveGroup(kc); key = Key(0); return
     else: discard
   elif ssAlt in shift:
     # Terminator-style Alt+arrow: move between terminals.
