@@ -142,5 +142,5 @@
   no neighbour that way = nothing happens. Both keys are claimed in
   TermPane.onKeyDown via owner hooks (the pane would otherwise encode them
   for the PTY), plus the form-level branches for unfocused panes
-- TODO move a tab WITHIN its own group (reorder tabs with a hotkey — needs a
+- DONE move a tab WITHIN its own group (reorder tabs with a hotkey — needs a
   new binding, e.g. Ctrl+Shift+arrows)
