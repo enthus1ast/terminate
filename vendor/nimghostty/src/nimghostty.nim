@@ -13,6 +13,7 @@
 
 import std/tables
 import std/options
+import std/monotimes
 import nimghostty/capi
 
 export capi
@@ -677,6 +678,24 @@ proc selectionGesture*(sg: SelectionGesture, t: Terminal,
            of selDrag: sg.evDrag
            of selRelease: sg.evRelease
            of selDeepPress: sg.evDeepPress
+  # Multi-click counting (double/triple) needs a timestamp and a repeat
+  # window on the press events: without them the library only ever sees
+  # single clicks (SelectionGesture.zig: a null click time supports single
+  # clicks only). 500 ms is ghostty's own click-repeat default; the repeat
+  # distance is the cell width, the library's own suggestion.
+  if kind in {selPress, selDeepPress}:
+    var nowNs = uint64(getMonoTime().ticks())
+    check ghostty_selection_gesture_event_set(ev,
+      cint(selGestureOptTimeNs), addr nowNs), "event_set(TIME_NS)"
+    var interval = uint64(500_000_000)
+    check ghostty_selection_gesture_event_set(ev,
+      cint(selGestureOptRepeatIntervalNs), addr interval),
+      "event_set(REPEAT_INTERVAL)"
+    if cellW > 0:
+      var dist = cellW.float64
+      check ghostty_selection_gesture_event_set(ev,
+        cint(selGestureOptRepeatDistance), addr dist),
+        "event_set(REPEAT_DISTANCE)"
   if kind == selDeepPress:
     # Deep press events only accept word-boundary codepoints: the selection
     # anchor comes from the press event that precedes it (the library keeps

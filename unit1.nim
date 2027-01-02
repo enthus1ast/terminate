@@ -1328,12 +1328,11 @@ proc newTermPane*(parent: Container = nil): TermPane =
       self.clearSel()
       return
     self.clearSel()
-    let press = self.selG.selectionGesture(self.term, selPress, col, row, x, y)
+    # The gesture counts clicks itself (the wrapper hands it a timestamp and
+    # the repeat window): press = cell, double = word, triple = line.
+    let press = self.selG.selectionGesture(self.term, selPress, col, row,
+      x, y, cellW = self.cellW)
     if press.ok: self.selApply(press.sel)
-    if ssDouble in shift:
-      let word = self.selG.selectionGesture(
-        self.term, selDeepPress, col, row, x, y)
-      if word.ok: self.selApply(word.sel)
     # Ctrl+Shift+drag selects the rectangle spanned by anchor and pointer.
     self.selRect = ssCtrl in shift and ssShift in shift
     self.selDrag = true
