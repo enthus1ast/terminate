@@ -1499,7 +1499,10 @@ proc openSettings(self: MainForm) =
   # One dialog instance, reused: a closed form only hides, so creating a
   # new one per click would leak its window.
   if self.settingsDlg == nil: self.settingsDlg = newSettingsForm()
-  self.settingsDlg.loadFrom(appConfig)
+  # Load from DISK, not the in-memory copy: another running instance may
+  # have saved since this one started, and saving must not clobber that --
+  # the dialog (and thus the save) is based on the newest config.
+  self.settingsDlg.loadFrom(loadConfig())
   if self.settingsDlg.showModal() == mrOk:
     var cfg = self.settingsDlg.collect()
     cfg.buttonsVisible = appConfig.buttonsVisible
@@ -1739,6 +1742,9 @@ proc FormKeyDown(self: MainForm, sender: Control, key: var Key,
       key = Key(0)
       return
     of 98'u32: # b — toggle the command button bar (persisted)
+      # Reload from disk first: another running instance may have saved
+      # since this one started, and the save below must not clobber that.
+      appConfig = loadConfig()
       appConfig.buttonsVisible = not appConfig.buttonsVisible
       discard saveConfig(appConfig)
       for p in self.panels:

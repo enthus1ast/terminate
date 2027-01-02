@@ -48,7 +48,7 @@
   The old ssDouble deep-press workaround is gone. (The nimvcl incident
   report that used to live here is fixed upstream: 0.11.5 added ssTriple;
   the gesture's own counting made it unnecessary anyway.)
-- TODO shift+arrows / shift+click extend the selection (gnome-terminal style)
+- TODO (LATER) shift+arrows / shift+click extend the selection (gnome-terminal style)
 - DONE after copy say so in the status bar ("Copied N characters to the
   clipboard"; TermPane stays MainForm-agnostic via an onCopy hook)
 
@@ -104,7 +104,7 @@
     We basically want tmux like functionallity but just with terminate 
 - TODO hooks for "terminal idle" and "terminal has generated output" so the user can set this and get informed or a custom application is run etc
 - DONE add shortcut F11 for fullscreen
-- TODO Create buttons via nif to eg write something in the terminal
+- DONE Create buttons via nif to eg write something in the terminal
     
 - DONE built-in #rgb/#rrggbb colouring: the matched literal paints in the
     colour it spells (token-bounded, so #12345678 and x#abc stay plain).
@@ -124,3 +124,6 @@
   whitespace trimmed per line
 - DONE copy the visible terminal into the clipboard (Ctrl+Shift+L): a
   selection spanning the viewport rows (viewport-space refs), same formatter
+- TODO do a "config reload" feature + add a button (reload) to the settings menu
+- TODO "rotate" the tabs layout (maybe ctrl + space) 
+- TODO move a tab (shift + alt + up/down/left/right) 

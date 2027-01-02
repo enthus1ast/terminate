@@ -353,8 +353,11 @@ proc saveConfig*(c: Config, path = configPath()): bool =
     if c.highlight.len > 0 or c.hexMode != "off":
       outp.add "  (highlight#Regex patterns recoloured at paint time, " &
         "plus optional bold/italic/underline/strike/blink style words.#\n"
-      outp.add "    (hex " & c.hexMode & ")#fg/bg paints #rgb/#rrggbb text " &
-        "in its colour or as cell background; off disables#\n"
+      # NB: the comment must be a suffix of the TAG (openparser's NIF lexer
+      # rejects '#' after a list's closing paren) and must not contain '#'
+      # itself - it would close the comment suffix early.
+      outp.add "    (hex#fg/bg paints hex colour literals in their colour or " &
+        "as cell background; off disables# " & c.hexMode & ")\n"
       for r in c.highlight:
         outp.add "    (rule " & nifStrLit(r.pattern) & " " &
           nifStrLit(r.fg)
