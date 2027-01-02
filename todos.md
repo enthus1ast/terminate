@@ -149,5 +149,8 @@
     columns, mirroring the text). The 16-cell sampling skips letters, so the
     match needs a full-row codepoint pass -- only when rules exist, only for
     rows with content, still throttled to 4 Hz
-- TODO copy the whole terminal line cache into the clipboard (as text), so the whole current session
-- TODO copy the visible terminal into the clipboard (as text)
+- DONE copy the whole session into the clipboard (Ctrl+Shift+A):
+  selectionText(nil) formats all history (scrollback + screen), trailing
+  whitespace trimmed per line
+- DONE copy the visible terminal into the clipboard (Ctrl+Shift+L): a
+  selection spanning the viewport rows (viewport-space refs), same formatter

@@ -10,6 +10,9 @@
 ##   Ctrl+W            close the active terminal
 ##   Ctrl+Shift+E      split the active terminal vertically (side by side)
 ##   Ctrl+Shift+O      split the active terminal horizontally (top/bottom)
+##   Ctrl+Shift+A      copy the WHOLE session (scrollback + screen) to the
+##                     clipboard
+##   Ctrl+Shift+L      copy just the visible screen to the clipboard
 ##   Ctrl+= / Ctrl+-   zoom the active terminal in/out (per terminal)
 ##   Ctrl+0            reset that terminal's font size
 ##   Ctrl+,            open the settings dialog
@@ -261,6 +264,30 @@ proc copySel*(self: TermPane) =
     # TermPane must not reference MainForm, which is declared later.
     if self.onCopy != nil:
       self.onCopy(self, text.len)
+
+proc copyAll*(self: TermPane) =
+  ## The WHOLE session -- scrollback plus the visible rows -- to the
+  ## clipboard. selectionText(nil) formats all history (the formatter's
+  ## "null for all"); trailing whitespace is trimmed per line.
+  if self.term == nil: return
+  let text = self.term.selectionText(nil)
+  Application.clipboard = text
+  if self.onCopy != nil:
+    self.onCopy(self, text.len)
+
+proc copyVisible*(self: TermPane) =
+  ## Just what is on screen right now: a selection spanning the viewport
+  ## (viewport-space refs, the same coordinate space the mouse gesture
+  ## produces), formatted like copySel.
+  if self.term == nil: return
+  var sel = GhosttySelection(
+    start: self.term.gridRef(0, 0),
+    `end`: self.term.gridRef(self.cols - 1, self.rows - 1),
+    rectangle: false)
+  let text = self.term.selectionText(addr sel)
+  Application.clipboard = text
+  if self.onCopy != nil:
+    self.onCopy(self, text.len)
 
 const
   SbarW* = 10'f32  # scrollbar width in px (hit area and drawing)
@@ -1179,6 +1206,14 @@ proc newTermPane*(parent: Container = nil): TermPane =
       if kv == 0x76'u32 or kv == 0x56'u32: # v / V
         let text = Application.clipboard
         if text.len > 0: self.sendToPty(text)
+        key = Key(0)
+        return
+      if kv == 0x61'u32 or kv == 0x41'u32: # a / A: whole session
+        self.copyAll()
+        key = Key(0)
+        return
+      if kv == 0x6c'u32 or kv == 0x4c'u32: # l / L: visible screen
+        self.copyVisible()
         key = Key(0)
         return
     let (gk, unshifted) = mapGhosttyKey(key)
